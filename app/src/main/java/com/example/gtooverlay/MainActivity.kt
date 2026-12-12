@@ -33,14 +33,19 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
-    /** Set when the overlay's GO button had to relaunch the activity. */
-    private var pendingAnalyze = false
+    /**
+     * Set when the overlay's GO button had to relaunch the activity.
+     *
+     * Compose state, not a plain Boolean, so a relaunch that arrives through
+     * [onNewIntent] while the screen is already composed is still observed.
+     */
+    private val pendingAnalyze = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         // LlmClient is an object and needs a Context to reach SharedPreferences.
         LlmClient.init(this)
-        pendingAnalyze = intent?.getBooleanExtra(EXTRA_ANALYZE, false) == true
+        pendingAnalyze.value = intent?.getBooleanExtra(EXTRA_ANALYZE, false) == true
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 App()
@@ -51,7 +56,24 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingAnalyze = intent.getBooleanExtra(EXTRA_ANALYZE, false)
+        pendingAnalyze.value = intent.getBooleanExtra(EXTRA_ANALYZE, false)
+    }
+
+    /**
+     * The pending-analyze flag, for the composable that reacts to it.
+     *
+     * This is a method rather than a public field because the reader is [App], a
+     * top-level function in this file — and in Kotlin a `private` member of a class
+     * is class-private, NOT file-private, so a top-level function cannot touch it.
+     * Exposing this one accessor keeps the flag itself private.
+     */
+    fun pendingAnalyzeState(): State<Boolean> = pendingAnalyze
+
+    /** Reads and clears the flag in one step, so a relaunch is handled exactly once. */
+    fun consumePendingAnalyze(): Boolean {
+        val pending = pendingAnalyze.value
+        pendingAnalyze.value = false
+        return pending
     }
 
     companion object {
@@ -125,11 +147,14 @@ private fun App(vm: CoachViewModel = viewModel()) {
         else launcher.launch(mpm.createScreenCaptureIntent())
     }
 
-    // A GO tap that had to relaunch the activity lands here.
-    LaunchedEffect(Unit) {
-        val activity = ctx as? MainActivity
-        if (activity?.pendingAnalyze == true) {
-            activity.pendingAnalyze = false
+    // A GO tap that had to relaunch the activity lands here. Keyed on the flag so a
+    // relaunch delivered through onNewIntent is picked up too, not only the first one.
+    val activity = ctx as? MainActivity
+    // Reading .value here subscribes this composable to the flag, so a relaunch that
+    // arrives through onNewIntent re-runs the effect below.
+    val pendingAnalyze = activity?.pendingAnalyzeState()?.value == true
+    LaunchedEffect(pendingAnalyze) {
+        if (pendingAnalyze && activity?.consumePendingAnalyze() == true) {
             requestCapture()
         }
     }
