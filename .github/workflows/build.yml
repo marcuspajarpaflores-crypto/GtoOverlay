@@ -21,13 +21,12 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Accept all SDK licenses
-        run: yes | sdkmanager --licenses > /dev/null
+        with:
+          packages: platform-tools
 
       - name: Install build tools
         run: |
-          yes | sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          yes | sdkmanager "platforms;android-35" "build-tools;35.0.0" > /dev/null
 
       - name: Grant Gradle wrapper permission
         run: chmod +x gradlew
