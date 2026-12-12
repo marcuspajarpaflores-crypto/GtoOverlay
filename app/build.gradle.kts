@@ -26,8 +26,10 @@ android {
 
         buildConfigField("String", "LLM_BASE_URL",     "\"${cfg("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")}\"")
         buildConfigField("String", "LLM_API_KEY",      "\"${cfg("LLM_API_KEY", "AQ.Ab8RN6KKVN4DyEIUN9gSFdTbXeBZHEoUk67k7pVljrvcgBl-hg")}\"")
-        buildConfigField("String", "LLM_VISION_MODEL", "\"${cfg("LLM_VISION_MODEL", "gemini-2.5-flash-lite")}\"")
-        buildConfigField("String", "LLM_TEXT_MODEL",   "\"${cfg("LLM_TEXT_MODEL", "gemini-2.5-flash-lite")}\"")
+        // Model IDs verified against https://ai.google.dev/gemini-api/docs/models
+        // (Gemini 3.5 Flash-Lite, official API id "gemini-3.5-flash-lite", no version suffix).
+        buildConfigField("String", "LLM_VISION_MODEL", "\"${cfg("LLM_VISION_MODEL", "gemini-3.5-flash-lite")}\"")
+        buildConfigField("String", "LLM_TEXT_MODEL",   "\"${cfg("LLM_TEXT_MODEL", "gemini-3.5-flash-lite")}\"")
     }
 
     buildFeatures { compose = true; buildConfig = true }

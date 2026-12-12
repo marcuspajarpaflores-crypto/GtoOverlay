@@ -3,5 +3,5 @@
 sdk.dir=/path/to/your/Android/sdk
 LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 LLM_API_KEY=AQ.Ab8RN6KKVN4DyEIUN9gSFdTbXeBZHEoUk67k7pVljrvcgBl-hg
-LLM_VISION_MODEL=gemini-2.5-flash-lite
-LLM_TEXT_MODEL=gemini-2.5-flash-lite
+LLM_VISION_MODEL=gemini-3.5-flash-lite
+LLM_TEXT_MODEL=gemini-3.5-flash-lite

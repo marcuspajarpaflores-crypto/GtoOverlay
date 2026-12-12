@@ -48,6 +48,7 @@ class CoachViewModel : ViewModel() {
 
                 val advice = Heuristic.advise(hand, eq)
                 ui = UiState.Result(hand, eq, advice, shot, explained = false)
+                pushToOverlay(hand, eq, advice)
             } catch (t: Throwable) {
                 overlayVisible = true
                 ui = UiState.Error(humanize(t))
@@ -81,10 +82,26 @@ class CoachViewModel : ViewModel() {
                 val eq = withContext(Dispatchers.Default) { Poker.equityOf(hand) }
                 val advice = Heuristic.advise(hand, eq)
                 ui = UiState.Result(hand, eq, advice, shot, explained = false)
+                pushToOverlay(hand, eq, advice)
             } catch (t: Throwable) {
                 ui = UiState.Error(humanize(t))
             }
         }
+    }
+
+    /**
+     * Feed the computed numbers into the floating overlay, if it is running.
+     * The overlay is data-driven: this is the only place that decides what it shows.
+     */
+    private fun pushToOverlay(hand: HandState, eq: EquityResult, advice: String) {
+        if (!OverlayService.isShowing()) return
+        val text = buildString {
+            appendLine("${hand.hero_cards.joinToString(" ")}  |  ${hand.board.joinToString(" ").ifBlank { "preflop" }}")
+            appendLine("Equity %.1f%%".format(eq.equity * 100))
+            eq.potOdds?.let { appendLine("Pot odds %.1f%%".format(it * 100)) }
+            append(advice)
+        }
+        OverlayService.update(text)
     }
 
     private fun humanize(t: Throwable): String = when (t) {

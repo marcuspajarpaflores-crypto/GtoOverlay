@@ -24,12 +24,47 @@ No `local.properties` is required: `LLM_API_KEY` defaults to the placeholder key
 `app/build.gradle.kts`. To use your own key, copy `local.properties.example` to
 `local.properties` and edit it (never commit that file).
 
+## Model
+
+Both the vision and text calls use **`gemini-3.5-flash-lite`** (the previous
+`gemini-2.5-flash-lite` id is retired). The id was checked against Google's official
+model list, https://ai.google.dev/gemini-api/docs/models, and carries no version suffix.
+It is set once in `app/build.gradle.kts` as `LLM_VISION_MODEL` / `LLM_TEXT_MODEL` and
+read through `BuildConfig`, so overriding it in `local.properties` is enough.
+
+## Permissions the app asks for
+
+| Permission | Why | How the user grants it |
+|---|---|---|
+| `SYSTEM_ALERT_WINDOW` | floating draw-over-apps panel | `Settings.ACTION_MANAGE_OVERLAY_PERMISSION` with the app's package URI |
+| `BIND_ACCESSIBILITY_SERVICE` | read on-screen text | `Settings.ACTION_ACCESSIBILITY_SETTINGS` |
+| `FOREGROUND_SERVICE_MEDIA_PROJECTION` | one-frame screenshot | system capture consent dialog |
+
+Both settings screens are reachable from the two buttons on the main screen; the app
+re-reads their state on `ON_RESUME`, so the labels flip to `ON` when you come back.
+
+## Screen reading and the overlay
+
+- `ScreenReaderService` — an `AccessibilityService` with `canRetrieveWindowContent="true"`
+  and `accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"`
+  (see `res/xml/accessibility_service_config.xml`). It walks the active window's node
+  tree and keeps the latest text. The rest of the app reads it with
+  `ScreenReaderService.latestScreenText()`; `isEnabled()` tells you whether the user has
+  the service switched on.
+- `OverlayService` — a `WindowManager` + `TYPE_APPLICATION_OVERLAY` panel inflated from
+  `res/layout/overlay_panel.xml`. It is draggable (touch listener moves the window
+  params), semi-transparent, and closable. Its content is data-driven:
+  `OverlayService.show(ctx, text)` starts it, `OverlayService.update(text)` pushes new
+  content, `OverlayService.hide(ctx)` stops it. `CoachViewModel` already pushes the
+  equity / pot-odds / advice line after every capture and recompute.
+
 ## First run
 
 1. Set `LlmClient.mock = true` before the parse call to verify UI + Monte Carlo offline.
 2. Remove it, rebuild, tap **Capture & compute** on a table screenshot.
 3. Check the parsed cards in the Hero/Board fields; edit and tap **Recompute** if wrong
    (no API call needed).
+4. Tap **Enable overlay** once to grant the permission, then again to show the panel.
 
 ## Notes on real-time assistance
 
@@ -42,9 +77,11 @@ are responsible for whether the platform you use it on allows screen-reading too
 
 - `ScreenCapture` — one-frame grab via MediaProjection, 3 s timeout.
 - `CaptureService` — foreground service that must exist before `getMediaProjection()` on Android 14+.
+- `ScreenReaderService` — accessibility service; `latestScreenText()` exposes the last read text.
+- `OverlayService` — draggable `TYPE_APPLICATION_OVERLAY` panel; `show` / `update` / `hide`.
 - `LlmClient.parseHand` — JPEG at `detail: "high"` with a strict JSON schema; caches identical screenshots.
 - `Poker.equityOf` — 12k-iteration Monte Carlo.
 - `Heuristic.advise` — instant offline recommendation from equity vs pot odds.
 - `LlmClient.analyze` — optional Explain button only.
-- `CoachViewModel` — capture → parse → sim → heuristic; `explain()` and `recompute()`.
+- `CoachViewModel` — capture → parse → sim → heuristic; `explain()`, `recompute()`, `pushToOverlay()`.
 - `Ui` — panel with editable Hero/Board fields, equity display, advice, Recompute + Explain.

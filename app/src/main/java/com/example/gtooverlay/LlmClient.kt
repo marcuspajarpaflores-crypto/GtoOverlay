@@ -13,6 +13,9 @@ import java.util.concurrent.TimeUnit
 class RateLimitedException(message: String) : Exception(message)
 
 object LlmClient {
+    // Model IDs come from BuildConfig (app/build.gradle.kts). Verified against
+    // https://ai.google.dev/gemini-api/docs/models: the current id is
+    // "gemini-3.5-flash-lite" (no version suffix).
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)

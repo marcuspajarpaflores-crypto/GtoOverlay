@@ -5,11 +5,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="false"
         android:icon="@android:drawable/sym_def_app_icon"
-        android:label="GTO Coach"
+        android:label="@string/app_name"
         android:theme="@style/Theme.GtoOverlay">
 
         <activity
@@ -25,5 +26,25 @@
             android:name=".CaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <!-- Screen reading: standard accessibility service, enabled by the user in
+             system settings. BIND_ACCESSIBILITY_SERVICE is enforced by the system. -->
+        <service
+            android:name=".ScreenReaderService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Draw-over-apps overlay (TYPE_APPLICATION_OVERLAY). -->
+        <service
+            android:name=".OverlayService"
+            android:exported="false" />
     </application>
 </manifest>

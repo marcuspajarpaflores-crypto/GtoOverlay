@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GTO Coach</string>
+    <string name="accessibility_service_description">Reads the text currently shown on screen so GTO Coach can pick up the table state. No data leaves the device except the screenshot you explicitly capture.</string>
+</resources>
