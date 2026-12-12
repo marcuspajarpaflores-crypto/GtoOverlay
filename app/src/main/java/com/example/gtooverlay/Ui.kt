@@ -28,15 +28,23 @@ fun CoachOverlay(vm: CoachViewModel, onCaptureClick: () -> Unit) {
                 Text("GTO Coach", color = Color(0xFF6EE7A8), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(Modifier.weight(1f))
                 val busy = vm.ui is UiState.Busy
-                Button(onClick = onCaptureClick, enabled = !busy) {
-                    Text(if (busy) "Working\u2026" else "Capture & compute")
+                Button(
+                    onClick = onCaptureClick,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF6EE7A8),
+                        contentColor = Color(0xFF06110D)
+                    )
+                ) {
+                    Text(if (busy) "Working\u2026" else "GO", fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(10.dp))
 
             when (val s = vm.ui) {
                 is UiState.Idle -> Text(
-                    "Point at the table, then capture.",
+                    "Point at the table, then tap GO. One tap reads one frame.",
                     color = Color(0xFFB8C4BD), fontSize = 13.sp
                 )
                 is UiState.Busy -> Row(verticalAlignment = Alignment.CenterVertically) {

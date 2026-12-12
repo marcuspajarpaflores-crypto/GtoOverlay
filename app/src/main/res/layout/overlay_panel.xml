@@ -48,5 +48,39 @@
             android:text=""
             android:textColor="#DDE7E1"
             android:textSize="13sp" />
+
+        <!-- Round GO button: the only capture trigger in the app. -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/overlay_go"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:background="@drawable/overlay_go_button"
+                android:gravity="center"
+                android:text="GO"
+                android:textColor="#06110D"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true" />
+
+            <TextView
+                android:id="@+id/overlay_status"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:lineSpacingExtra="1dp"
+                android:text=""
+                android:textColor="#FF8A80"
+                android:textSize="11sp"
+                android:visibility="gone" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>

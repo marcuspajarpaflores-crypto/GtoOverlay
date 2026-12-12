@@ -1,6 +1,8 @@
 package com.example.gtooverlay
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -43,7 +45,7 @@ object ApiKeyStore {
 }
 
 /**
- * Transport for the two Gemini calls the app makes.
+ * Transport for the Gemini calls the app makes.
  *
  * Auth: the API key travels as the `key` URL query parameter, built by
  * [GeminiProtocol.endpointWithKey]. It must NOT be sent as "Authorization: Bearer ..."
@@ -54,12 +56,21 @@ object ApiKeyStore {
  * request, so a key entered in Settings takes effect immediately and survives
  * restarts. [init] must be called once (MainActivity.onCreate) before any call.
  *
- * Endpoint: POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent?key=<key>
- * with Content-Type: application/json (built by [GeminiProtocol]).
+ * Logging: every failure is logged with the layer that produced it, and the full
+ * raw response body is logged once under [TAG_RAW] so a bad reading can be
+ * diagnosed from logcat:
+ *
+ *   adb logcat -s GTO_RAW GTO_HTTP GTO_ENVELOPE GTO_HAND GTO_ENGINE
  */
 object LlmClient {
     /** Shown whenever no usable key is available. */
     const val NO_KEY_MESSAGE = "API error 401 \u2014 no API key configured. Enter one in Settings."
+
+    const val TAG_RAW = "GTO_RAW"
+    const val TAG_HTTP = "GTO_HTTP"
+    const val TAG_ENVELOPE = "GTO_ENVELOPE"
+    const val TAG_HAND = "GTO_HAND"
+    const val TAG_ENGINE = "GTO_ENGINE"
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -84,22 +95,81 @@ object LlmClient {
     }
 
     /**
+     * Reads the table from a screenshot.
+     *
+     * This is the primary path: a poker table is usually drawn on a canvas, so it
+     * has no accessibility text at all. The image is what the model can actually
+     * read. [screenText] is passed along as a hint when the accessibility service
+     * happens to have something, and is allowed to be empty.
+     */
+    suspend fun parseTableFromImage(bitmap: Bitmap, screenText: String = ""): HandState =
+        withContext(Dispatchers.IO) {
+            if (mock) return@withContext MockLlmClient.cannedHand()
+
+            val base64 = try {
+                bitmap.toJpegBase64()
+            } catch (t: Throwable) {
+                Log.e(TAG_ENGINE, "encode failed: ${t.javaClass.simpleName}: ${t.message}", t)
+                throw TableReadException(
+                    stage = ParseStage.ENGINE,
+                    detail = "bitmap encode failed: ${t.message}"
+                )
+            }
+            Log.d(TAG_HTTP, "vision request: ${bitmap.width}x${bitmap.height}, ${base64.length} b64 chars")
+
+            val body = GeminiProtocol.readTableBodyWithImage(base64, screenText)
+            val raw = post(BuildConfig.LLM_VISION_MODEL, body)
+            parseResponse(raw, "vision")
+        }
+
+    /**
      * Reads the table from the accessibility service's screen text.
      *
-     * Gemini only transcribes; [GeminiProtocol.parseTable] validates the answer.
-     * Nothing is returned (and so nothing reaches Monte Carlo) unless the whole
-     * documented shape parsed cleanly.
+     * Kept as a fallback for tables that DO expose text. Gemini only transcribes;
+     * [GeminiProtocol.parseTable] validates the answer.
      */
     suspend fun parseTable(screenText: String): HandState = withContext(Dispatchers.IO) {
         if (mock) return@withContext MockLlmClient.cannedHand()
         val text = screenText.trim()
-        if (text.isEmpty()) throw TableReadException()
-        parseCache[text]?.let { return@withContext it }
+        if (text.isEmpty()) {
+            Log.w(TAG_HAND, "no screen text supplied")
+            throw TableReadException(stage = ParseStage.HAND, detail = "empty screen text")
+        }
+        parseCache[text]?.let {
+            Log.d(TAG_HAND, "cache hit")
+            return@withContext it
+        }
 
         val raw = post(BuildConfig.LLM_VISION_MODEL, GeminiProtocol.readTableBody(text))
-        val parsed = GeminiProtocol.parseTable(GeminiProtocol.extractText(raw))
+        val parsed = parseResponse(raw, "text")
         parseCache[text] = parsed
         parsed
+    }
+
+    /**
+     * Envelope -> hand data, with the failing layer logged.
+     *
+     * The raw body is logged once here, before any parsing, so a failure is always
+     * debuggable even when the answer is malformed.
+     */
+    private fun parseResponse(raw: String, source: String): HandState {
+        Log.d(TAG_RAW, "=== $source response (${raw.length} chars) ===")
+        Log.d(TAG_RAW, raw)
+
+        val text = try {
+            GeminiProtocol.extractText(raw)
+        } catch (t: TableReadException) {
+            Log.e(TAG_ENVELOPE, "envelope parse failed: ${t.detail}")
+            throw t
+        }
+        Log.d(TAG_ENVELOPE, "extracted ${text.length} chars of text")
+
+        return try {
+            GeminiProtocol.parseTable(text)
+        } catch (t: TableReadException) {
+            Log.e(TAG_HAND, "hand parse failed: ${t.detail}")
+            throw t
+        }
     }
 
     suspend fun analyze(hand: HandState, eq: EquityResult): String = withContext(Dispatchers.IO) {
@@ -117,7 +187,7 @@ object LlmClient {
             if (hand.action_history.isNotBlank()) appendLine("Action: ${hand.action_history}")
             appendLine("Equity: %.1f%% (win %.1f, tie %.1f, lose %.1f) over ${eq.iterations} sims".format(
                 eq.equity * 100, eq.winPct * 100, eq.tiePct * 100, eq.losePct * 100))
-            eq.potOdds?.let { appendLine("Pot odds: %.1f%% (call needs %.1f%% equity)".format(it * 100, it * 100)) }
+            eq.potOdds?.let { appendLine("Pot odds: %.1f%% (call needs %.1f%%).".format(it * 100, it * 100)) }
             appendLine()
             appendLine("Reply in <=80 words, plain text, no markdown: (1) action, (2) the math in one line,")
             appendLine("(3) one sentence on why the math says that.")
@@ -130,6 +200,8 @@ object LlmClient {
             jsonMimeType = false
         )
         val raw = post(BuildConfig.LLM_TEXT_MODEL, body)
+        Log.d(TAG_RAW, "=== prose response (${raw.length} chars) ===")
+        Log.d(TAG_RAW, raw)
         GeminiProtocol.extractTextOrNull(raw)?.trim()
             ?: throw ApiException(0, "Empty answer from Gemini \u2014 retry")
     }
@@ -140,10 +212,16 @@ object LlmClient {
         // SharedPreferences is the single source of truth (no in-memory copy).
         val ctx = appContext
         val key = if (ctx == null) "" else ApiKeyStore.read(ctx).trim()
-        if (key.isEmpty()) throw ApiException(401, NO_KEY_MESSAGE)
+        if (key.isEmpty()) {
+            Log.e(TAG_HTTP, "no API key configured (appContext=${ctx != null})")
+            throw ApiException(401, NO_KEY_MESSAGE)
+        }
+
+        val url = GeminiProtocol.endpointWithKey(BuildConfig.LLM_BASE_URL, model, key)
+        Log.d(TAG_HTTP, "POST $model (${bodyJson.length} byte body)")
 
         val req = Request.Builder()
-            .url(GeminiProtocol.endpointWithKey(BuildConfig.LLM_BASE_URL, model, key))
+            .url(url)
             .addHeader("Content-Type", "application/json")
             .post(bodyJson.toRequestBody(JSON))
             .build()
@@ -151,27 +229,39 @@ object LlmClient {
         val resp = try {
             http.newCall(req).execute()
         } catch (io: IOException) {
+            Log.e(TAG_HTTP, "network failure: ${io.javaClass.simpleName}: ${io.message}", io)
             throw ApiException(0, "Network error \u2014 check the connection and retry")
         }
 
         return resp.use { r ->
             val text = r.body?.string().orEmpty()
+            Log.d(TAG_HTTP, "HTTP ${r.code}, ${text.length} byte body")
+
             when {
                 r.code == 429 -> {
                     val retry = r.header("retry-after")?.takeIf { it.isNotBlank() }
+                    Log.e(TAG_HTTP, "429 rate limited, retry-after=$retry")
                     throw RateLimitedException(
                         if (retry != null) "API error 429 \u2014 rate limited, retry in ${retry}s"
                         else "API error 429 \u2014 rate limited"
                     )
                 }
-                r.code == 401 || r.code == 403 ->
+                r.code == 401 || r.code == 403 -> {
+                    Log.e(TAG_HTTP, "${r.code} key rejected: ${text.take(300)}")
                     throw ApiException(r.code, "API error ${r.code} \u2014 key rejected")
-                r.code == 400 ->
+                }
+                r.code == 400 -> {
+                    Log.e(TAG_HTTP, "400 bad request: ${text.take(500)}")
                     throw ApiException(r.code, "API error 400 \u2014 bad request")
-                r.code in 500..599 ->
+                }
+                r.code in 500..599 -> {
+                    Log.e(TAG_HTTP, "${r.code} server error: ${text.take(300)}")
                     throw ApiException(r.code, "API error ${r.code} \u2014 Gemini is down, retry")
-                r.code !in 200..299 ->
+                }
+                r.code !in 200..299 -> {
+                    Log.e(TAG_HTTP, "${r.code} unexpected: ${text.take(300)}")
                     throw ApiException(r.code, "API error ${r.code}")
+                }
             }
             text
         }

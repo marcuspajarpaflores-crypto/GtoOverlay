@@ -1,6 +1,7 @@
 package com.example.gtooverlay
 
 import android.graphics.Bitmap
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface UiState {
     data object Idle : UiState
@@ -30,48 +32,100 @@ class CoachViewModel : ViewModel() {
     var overlayVisible by mutableStateOf(true); private set
 
     /**
-     * Capture -> read -> simulate. Gemini only reads the table; the numbers always
-     * come from [Poker.equityOf]. If the reading fails validation nothing is
-     * simulated, and the overlay is replaced with "Couldn't read table - retry"
-     * instead of keeping the previous hand's equity on screen.
+     * Debounce guard. A tap that arrives while a capture/analysis is already in
+     * flight is ignored. This is an AtomicBoolean rather than a check on [ui]
+     * because the overlay button and the in-app button can both fire, and the
+     * state write is not atomic with the read.
+     */
+    private val running = AtomicBoolean(false)
+
+    /** True while a capture is in flight; drives the overlay button's "Working…" state. */
+    val isBusy: Boolean get() = running.get()
+
+    /**
+     * Capture ONE frame -> read -> simulate. Called only from an explicit tap.
+     *
+     * There is no timer, no repeating loop and no automatic trigger anywhere in
+     * this class: every call to this function is one user tap, and it produces
+     * exactly one screenshot.
      */
     fun captureAndAnalyze() {
-        if (ui is UiState.Busy) return
+        // Debounce: drop the tap if a run is already in progress.
+        if (!running.compareAndSet(false, true)) {
+            Log.d(LlmClient.TAG_ENGINE, "tap ignored \u2014 analysis already running")
+            return
+        }
         viewModelScope.launch {
-            val shot: Bitmap? = try {
-                ui = UiState.Busy("Capturing\u2026")
-                overlayVisible = false
-                delay(250)
-                val grabbed = runCatching { ScreenCapture.grab() }.getOrNull()
-                overlayVisible = true
-                grabbed
-            } catch (t: Throwable) {
-                overlayVisible = true
-                null
-            }
             try {
-                ui = UiState.Busy("Reading table\u2026")
-                val screenText = ScreenReaderService.latestScreenText()
-                if (screenText.isBlank())
-                    throw IllegalStateException("No screen text \u2014 enable screen reading, then retry")
-
-                // Throws TableReadException unless every field validated: the Monte
-                // Carlo call below is only reachable with a trusted state.
-                val hand = LlmClient.parseTable(screenText)
-
-                ui = UiState.Busy("Simulating\u2026")
-                val eq = withContext(Dispatchers.Default) { Poker.equityOf(hand) }
-                val advice = Heuristic.advise(hand, eq)
-
-                ui = UiState.Result(hand, eq, advice, shot, explained = false)
-                pushToOverlay(hand, eq, advice)
-            } catch (t: Throwable) {
-                overlayVisible = true
-                val message = humanize(t)
-                ui = UiState.Error(message)
-                pushErrorToOverlay(message)
+                runOnce()
+            } finally {
+                running.set(false)
+                OverlayService.setBusy(false)
             }
         }
+    }
+
+    private suspend fun runOnce() {
+        // ---- capture exactly one frame -------------------------------------
+        ui = UiState.Busy("Capturing\u2026")
+        OverlayService.setBusy(true)
+        OverlayService.setStatus("Capturing\u2026")
+
+        // Hide the overlay for the grab so the panel is not in its own screenshot.
+        overlayVisible = false
+        delay(120)
+        val shot: Bitmap? = try {
+            ScreenCapture.grab()
+        } catch (t: Throwable) {
+            Log.e(LlmClient.TAG_ENGINE, "capture failed: ${t.javaClass.simpleName}: ${t.message}", t)
+            null
+        } finally {
+            overlayVisible = true
+        }
+
+        if (shot == null) {
+            fail("Screen capture failed \u2014 grant capture permission, then tap GO again")
+            return
+        }
+
+        // ---- read the table from that one frame ----------------------------
+        ui = UiState.Busy("Reading table\u2026")
+        OverlayService.setStatus("Reading table\u2026")
+
+        val hand: HandState = try {
+            // The screenshot is the primary input: a canvas-rendered table has no
+            // accessibility text. Screen text is only a hint, and may be empty.
+            val hint = ScreenReaderService.latestScreenText()
+            LlmClient.parseTableFromImage(shot, hint)
+        } catch (t: Throwable) {
+            fail(humanize(t))
+            return
+        }
+
+        // ---- simulate ------------------------------------------------------
+        ui = UiState.Busy("Simulating\u2026")
+        OverlayService.setStatus("Simulating\u2026")
+
+        val eq: EquityResult
+        val advice: String
+        try {
+            eq = withContext(Dispatchers.Default) { Poker.equityOf(hand) }
+            advice = Heuristic.advise(hand, eq)
+        } catch (t: Throwable) {
+            Log.e(LlmClient.TAG_ENGINE, "engine failed: ${t.javaClass.simpleName}: ${t.message}", t)
+            fail("Engine error \u2014 ${t.message ?: "unknown"}")
+            return
+        }
+
+        ui = UiState.Result(hand, eq, advice, shot, explained = false)
+        pushToOverlay(hand, eq, advice)
+    }
+
+    /** Show the failure on the overlay and in the panel, and clear the busy state. */
+    private fun fail(message: String) {
+        ui = UiState.Error(message)
+        OverlayService.setStatus(message)
+        pushErrorToOverlay(message)
     }
 
     fun explain() {
@@ -89,7 +143,7 @@ class CoachViewModel : ViewModel() {
     }
 
     fun recompute(hand: HandState) {
-        if (ui is UiState.Busy) return
+        if (running.get()) return
         // Capture the previous state BEFORE overwriting ui with Busy, otherwise the
         // screenshot is always null by the time we read it back.
         val previous = ui as? UiState.Result
@@ -102,9 +156,8 @@ class CoachViewModel : ViewModel() {
                 ui = UiState.Result(hand, eq, advice, shot, explained = false)
                 pushToOverlay(hand, eq, advice)
             } catch (t: Throwable) {
-                val message = humanize(t)
-                ui = UiState.Error(message)
-                pushErrorToOverlay(message)
+                Log.e(LlmClient.TAG_ENGINE, "recompute failed: ${t.message}", t)
+                fail(humanize(t))
             }
         }
     }
@@ -124,6 +177,7 @@ class CoachViewModel : ViewModel() {
             append(advice)
         }
         OverlayService.update(text)
+        OverlayService.setStatus("")
     }
 
     /** Replace any on-screen equity with the failure, so nothing stale looks current. */
@@ -133,7 +187,11 @@ class CoachViewModel : ViewModel() {
     }
 
     private fun humanize(t: Throwable): String = when (t) {
-        is TableReadException -> TABLE_UNREADABLE
+        is TableReadException -> {
+            // Log the layer so the failure is locatable; show the short copy.
+            Log.e(LlmClient.TAG_HAND, "stage=${t.stage} detail=${t.detail}")
+            TABLE_UNREADABLE
+        }
         is RateLimitedException -> t.message ?: "API error 429 \u2014 rate limited"
         is ApiException -> t.message ?: "API error"
         else -> t.message?.takeIf { it.isNotBlank() } ?: "Something went wrong \u2014 retry"

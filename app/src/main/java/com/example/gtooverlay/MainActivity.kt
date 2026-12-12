@@ -32,15 +32,30 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+    /** Set when the overlay's GO button had to relaunch the activity. */
+    private var pendingAnalyze = false
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         // LlmClient is an object and needs a Context to reach SharedPreferences.
         LlmClient.init(this)
+        pendingAnalyze = intent?.getBooleanExtra(EXTRA_ANALYZE, false) == true
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 App()
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingAnalyze = intent.getBooleanExtra(EXTRA_ANALYZE, false)
+    }
+
+    companion object {
+        const val EXTRA_ANALYZE = "analyze"
     }
 }
 
@@ -70,6 +85,17 @@ private fun App(vm: CoachViewModel = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
+    // The overlay's GO button calls straight into the ViewModel. Registered for as
+    // long as this screen is composed; cleared on dispose so a dead ViewModel is
+    // never invoked.
+    DisposableEffect(vm) {
+        OverlayService.onAnalyze = { vm.captureAndAnalyze() }
+        onDispose { OverlayService.onAnalyze = null }
+    }
+
+    // MediaProjection consent. On grant we start the foreground service that owns
+    // the projection, then run the capture the user asked for. Nothing is captured
+    // unless a tap got us here.
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
@@ -80,15 +106,32 @@ private fun App(vm: CoachViewModel = viewModel()) {
                 .putExtra(CaptureService.EXTRA_DATA, data)
             ContextCompat.startForegroundService(ctx, i)
             scope.launch {
+                // The service needs a moment to create the projection before grab().
                 delay(500)
                 vm.captureAndAnalyze()
             }
+        } else {
+            // Declined: say so on the overlay rather than failing silently.
+            OverlayService.setStatus("Screen capture permission denied")
         }
     }
 
+    /**
+     * The one entry point for a capture from the in-app panel. If the projection
+     * session is not active yet, ask for it once and continue after the grant.
+     */
     val requestCapture: () -> Unit = {
         if (ScreenCapture.isReady()) vm.captureAndAnalyze()
         else launcher.launch(mpm.createScreenCaptureIntent())
+    }
+
+    // A GO tap that had to relaunch the activity lands here.
+    LaunchedEffect(Unit) {
+        val activity = ctx as? MainActivity
+        if (activity?.pendingAnalyze == true) {
+            activity.pendingAnalyze = false
+            requestCapture()
+        }
     }
 
     Box(
@@ -128,7 +171,7 @@ private fun App(vm: CoachViewModel = viewModel()) {
             OutlinedButton(
                 onClick = {
                     if (OverlayService.canDrawOverlays(ctx)) {
-                        OverlayService.show(ctx, "Waiting for a capture\u2026")
+                        OverlayService.show(ctx, "Tap GO to read the table")
                         overlayOn = true
                     } else {
                         runCatching {

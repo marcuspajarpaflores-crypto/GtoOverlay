@@ -7,6 +7,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -16,9 +17,11 @@ import android.widget.TextView
 
 /**
  * Draw-over-apps overlay using the standard WindowManager + TYPE_APPLICATION_OVERLAY
- * window type (API 26+). The panel is draggable and its content is data-driven:
- * call [OverlayService.show] / [OverlayService.update] with whatever text the app's
- * logic produces (equity, advice, parsed cards, ...).
+ * window type (API 26+). The panel is draggable and its content is data-driven.
+ *
+ * The round GO button is the ONLY capture trigger in the app: tapping it calls
+ * [onAnalyze], which MainActivity wires to `CoachViewModel.captureAndAnalyze()`.
+ * Nothing in this service captures on a timer or on its own.
  *
  * Requires android.permission.SYSTEM_ALERT_WINDOW, granted by the user through
  * Settings.ACTION_MANAGE_OVERLAY_PERMISSION (see [canDrawOverlays] / [requestIntent]).
@@ -29,6 +32,8 @@ class OverlayService : Service() {
     private var root: View? = null
     private var titleView: TextView? = null
     private var bodyView: TextView? = null
+    private var goButton: TextView? = null
+    private var statusView: TextView? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,8 +74,28 @@ class OverlayService : Service() {
 
         titleView = view.findViewById(R.id.overlay_title)
         bodyView = view.findViewById(R.id.overlay_body)
+        goButton = view.findViewById(R.id.overlay_go)
+        statusView = view.findViewById(R.id.overlay_status)
+
         view.findViewById<View>(R.id.overlay_close).setOnClickListener { stopSelf() }
 
+        // The GO button is the single capture trigger. It must not start a drag,
+        // so it consumes its own touches.
+        goButton?.setOnClickListener {
+            Log.d(LlmClient.TAG_ENGINE, "overlay GO tapped")
+            val handler = onAnalyze
+            if (handler != null) {
+                handler()
+            } else {
+                // The activity is gone; bring it back and let it run the capture.
+                val i = Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.EXTRA_ANALYZE, true)
+                runCatching { startActivity(i) }
+            }
+        }
+
+        // Drag from the panel background only, so the button stays tappable.
         view.setOnTouchListener(DragListener(lp, manager))
 
         manager.addView(view, lp)
@@ -116,6 +141,23 @@ class OverlayService : Service() {
         bodyView?.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
     }
 
+    /** "Working…" while a capture is in flight; re-enabled when it finishes. */
+    fun setBusy(busy: Boolean) {
+        goButton?.let { b ->
+            b.isEnabled = !busy
+            b.text = if (busy) "\u2026" else "GO"
+            b.alpha = if (busy) 0.55f else 1f
+        }
+    }
+
+    /** Small status line under the button: progress, or the error message. */
+    fun setStatus(text: String) {
+        statusView?.let { s ->
+            s.text = text
+            s.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
+        }
+    }
+
     override fun onDestroy() {
         root?.let { v ->
             runCatching { wm?.removeView(v) }
@@ -132,6 +174,13 @@ class OverlayService : Service() {
 
         @Volatile
         private var instance: OverlayService? = null
+
+        /**
+         * Set by MainActivity to `CoachViewModel::captureAndAnalyze`. The GO button
+         * calls this; it is the only path from the overlay into a capture.
+         */
+        @Volatile
+        var onAnalyze: (() -> Unit)? = null
 
         /** True when the user has granted the draw-over-apps permission. */
         fun canDrawOverlays(context: Context): Boolean =
@@ -160,6 +209,14 @@ class OverlayService : Service() {
         /** Push new content into a running overlay. Safe to call from any thread. */
         fun update(text: String) {
             instance?.update(text)
+        }
+
+        fun setBusy(busy: Boolean) {
+            instance?.setBusy(busy)
+        }
+
+        fun setStatus(text: String) {
+            instance?.setStatus(text)
         }
 
         fun isShowing(): Boolean = instance != null

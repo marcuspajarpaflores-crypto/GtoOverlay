@@ -61,6 +61,25 @@ class GeminiProtocolTest {
         assertTrue(body.contains("heroCards"))
     }
 
+    // ------------------------------------------------------- multimodal request
+
+    @Test
+    fun imageBodyCarriesAnInlineDataPart() {
+        val body = GeminiProtocol.readTableBodyWithImage("BASE64DATA", "")
+        assertTrue(body.contains("\"inline_data\""))
+        assertTrue(body.contains("\"mime_type\":\"image/jpeg\""))
+        assertTrue(body.contains("\"data\":\"BASE64DATA\""))
+        assertTrue(body.contains("\"responseMimeType\":\"application/json\""))
+        // The instruction and the image are two parts of the same content.
+        assertTrue(body.contains("\"parts\":[{\"text\":"))
+    }
+
+    @Test
+    fun imageBodyOmitsTheScreenTextSectionWhenThereIsNone() {
+        val body = GeminiProtocol.readTableBodyWithImage("B64", "   ")
+        assertTrue(!body.contains("SCREEN TEXT"))
+    }
+
     // ---------------------------------------------------------- text extraction
 
     @Test
@@ -69,9 +88,49 @@ class GeminiProtocolTest {
     }
 
     @Test
+    fun concatenatesEveryTextPart() {
+        // The model may split its answer across parts; all of them must be read.
+        val body = """
+            {"candidates":[{"content":{"parts":[
+              {"text":"{\"heroCards\":"},
+              {"text":"\"AsKd\","},
+              {"text":"\"board\":\"7h8c2s\",\"pot\":4.5,\"toCall\":1.5,\"numPlayers\":6,\"position\":\"BTN\"}"}
+            ]}}]}
+        """.trimIndent()
+        val text = GeminiProtocol.extractText(body)
+        // Every part is joined in order, with nothing dropped.
+        assertEquals(
+            """{"heroCards":"AsKd","board":"7h8c2s","pot":4.5,"toCall":1.5,"numPlayers":6,"position":"BTN"}""",
+            text
+        )
+        assertEquals(listOf("As", "Kd"), GeminiProtocol.parseTable(text).hero_cards)
+    }
+
+    @Test
+    fun ignoresNonTextPartsSuchAsThoughtSignature() {
+        val body = """
+            {"candidates":[{"content":{"parts":[
+              {"thoughtSignature":"abc123"},
+              {"text":"{\"heroCards\":\"AsKd\",\"board\":\"\",\"pot\":1,\"toCall\":0,\"numPlayers\":2,\"position\":\"BTN\"}"},
+              {"inlineData":{"mimeType":"image/png","data":"zzz"}}
+            ]}}]}
+        """.trimIndent()
+        val hand = GeminiProtocol.parseTable(GeminiProtocol.extractText(body))
+        assertEquals(listOf("As", "Kd"), hand.hero_cards)
+    }
+
+    @Test
     fun missingCandidatesIsUnreadable() {
         assertThrows(TableReadException::class.java) { GeminiProtocol.extractText("{\"error\":{}}") }
         assertThrows(TableReadException::class.java) { GeminiProtocol.extractText("not json") }
+    }
+
+    @Test
+    fun envelopeFailureIsTaggedAsEnvelopeStage() {
+        val e = assertThrows(TableReadException::class.java) {
+            GeminiProtocol.extractText("{\"candidates\":[{\"content\":{\"parts\":[]}}]}")
+        }
+        assertEquals(ParseStage.ENVELOPE, e.stage)
     }
 
     @Test
@@ -85,6 +144,11 @@ class GeminiProtocolTest {
     fun stripsJsonCodeFence() {
         assertEquals(good, GeminiProtocol.stripFences("```json\n$good\n```"))
         assertEquals(good, GeminiProtocol.stripFences("```\n$good\n```"))
+    }
+
+    @Test
+    fun stripsUnclosedFence() {
+        assertEquals(good, GeminiProtocol.stripFences("```json\n$good"))
     }
 
     @Test
@@ -125,12 +189,102 @@ class GeminiProtocolTest {
         assertEquals(1, hand.num_opponents)
     }
 
+    // ------------------------------------------------- card notation normalising
+
+    @Test
+    fun acceptsUppercaseCards() {
+        val hand = GeminiProtocol.parseTable(
+            """{"heroCards":"AS KD","board":"","pot":1,"toCall":0,"numPlayers":2,"position":"BTN"}"""
+        )
+        assertEquals(listOf("As", "Kd"), hand.hero_cards)
+    }
+
+    @Test
+    fun acceptsUnicodeSuitGlyphs() {
+        val hand = GeminiProtocol.parseTable(
+            """{"heroCards":"A\u2660K\u2666","board":"7\u2665 8\u2663 2\u2660","pot":1,"toCall":0,"numPlayers":2,"position":"BTN"}"""
+        )
+        assertEquals(listOf("As", "Kd"), hand.hero_cards)
+        assertEquals(listOf("7h", "8c", "2s"), hand.board)
+    }
+
+    @Test
+    fun acceptsWordCards() {
+        val hand = GeminiProtocol.parseTable(
+            """{"heroCards":"Ace of spades, King of diamonds","board":"","pot":1,"toCall":0,"numPlayers":2,"position":"BTN"}"""
+        )
+        assertEquals(listOf("As", "Kd"), hand.hero_cards)
+    }
+
+    @Test
+    fun acceptsCardArrays() {
+        val hand = GeminiProtocol.parseTable(
+            """{"heroCards":["As","Kd"],"board":["7h","8c","2s"],"pot":1,"toCall":0,"numPlayers":2,"position":"BTN"}"""
+        )
+        assertEquals(listOf("As", "Kd"), hand.hero_cards)
+        assertEquals(listOf("7h", "8c", "2s"), hand.board)
+    }
+
+    // ------------------------------------------------------ number coercion
+
+    @Test
+    fun coercesNumbersThatArriveAsStrings() {
+        val hand = GeminiProtocol.parseTable(
+            """{"heroCards":"AsKd","board":"","pot":"4.5","toCall":"1.5","numPlayers":"6","position":"BTN"}"""
+        )
+        assertEquals(4.5, hand.pot_bb, 1e-9)
+        assertEquals(1.5, hand.to_call_bb, 1e-9)
+        assertEquals(5, hand.num_opponents)
+    }
+
+    @Test
+    fun coercesAmountsWithUnitsAndCurrency() {
+        val hand = GeminiProtocol.parseTable(
+            """{"heroCards":"AsKd","board":"","pot":"$1,200","toCall":"4.5 bb","numPlayers":"6 players","position":"BTN"}"""
+        )
+        assertEquals(1200.0, hand.pot_bb, 1e-9)
+        assertEquals(4.5, hand.to_call_bb, 1e-9)
+        assertEquals(5, hand.num_opponents)
+    }
+
+    // ------------------------------------------------------ missing-field defaults
+
+    @Test
+    fun defaultsMissingOptionalFields() {
+        // Only the hero is required; everything else has a sensible default.
+        val hand = GeminiProtocol.parseTable("""{"heroCards":"AsKd"}""")
+        assertEquals(listOf("As", "Kd"), hand.hero_cards)
+        assertTrue(hand.board.isEmpty())
+        assertEquals(0.0, hand.pot_bb, 1e-9)
+        assertEquals(0.0, hand.to_call_bb, 1e-9)
+        assertEquals(1, hand.num_opponents)
+        assertEquals("", hand.position)
+    }
+
+    @Test
+    fun missingPlayerCountIsFlaggedInNotes() {
+        val hand = GeminiProtocol.parseTable("""{"heroCards":"AsKd","board":"","pot":1,"toCall":0}""")
+        assertEquals(1, hand.num_opponents)
+        assertTrue(hand.notes.contains("assumed heads-up"))
+    }
+
+    @Test
+    fun acceptsSnakeCaseFieldNames() {
+        val hand = GeminiProtocol.parseTable(
+            """{"hero_cards":"AsKd","board":"","pot":1,"to_call":0.5,"num_players":3,"position":"CO"}"""
+        )
+        assertEquals(listOf("As", "Kd"), hand.hero_cards)
+        assertEquals(0.5, hand.to_call_bb, 1e-9)
+        assertEquals(2, hand.num_opponents)
+    }
+
     // ------------------------------------------------------- validation gates
 
     @Test
-    fun rejectsMissingField() {
-        val bad = """{"heroCards":"AsKd","board":"","pot":4.5,"toCall":1.5,"position":"BTN"}"""
-        assertThrows(TableReadException::class.java) { GeminiProtocol.parseTable(bad) }
+    fun rejectsMissingHero() {
+        assertThrows(TableReadException::class.java) {
+            GeminiProtocol.parseTable("""{"board":"","pot":4.5,"toCall":1.5,"numPlayers":6}""")
+        }
     }
 
     @Test
@@ -142,7 +296,7 @@ class GeminiProtocolTest {
     @Test
     fun rejectsBadCards() {
         assertThrows(TableReadException::class.java) {
-            GeminiProtocol.parseTable(good.replace("\"AsKd\"", "\"As\"X"))
+            GeminiProtocol.parseTable(good.replace("\"AsKd\"", "\"As\""))
         }
         assertThrows(TableReadException::class.java) {
             GeminiProtocol.parseTable(good.replace("\"AsKd\"", "\"AsKx\""))
@@ -159,24 +313,22 @@ class GeminiProtocolTest {
     }
 
     @Test
-    fun rejectsStringNumbers() {
-        assertThrows(TableReadException::class.java) { GeminiProtocol.parseTable(good.replace("4.5", "\"4.5\"")) }
-        assertThrows(TableReadException::class.java) { GeminiProtocol.parseTable(good.replace("6", "\"6\"")) }
-    }
-
-    @Test
     fun rejectsOutOfRangeNumbers() {
         assertThrows(TableReadException::class.java) { GeminiProtocol.parseTable(good.replace("4.5", "-1")) }
         assertThrows(TableReadException::class.java) { GeminiProtocol.parseTable(good.replace("1.5", "1e12")) }
-        assertThrows(TableReadException::class.java) { GeminiProtocol.parseTable(good.replace("\"numPlayers\": 6", "\"numPlayers\": 1")) }
-        assertThrows(TableReadException::class.java) { GeminiProtocol.parseTable(good.replace("\"numPlayers\": 6", "\"numPlayers\": 6.5")) }
+        assertThrows(TableReadException::class.java) {
+            GeminiProtocol.parseTable(good.replace("\"numPlayers\": 6", "\"numPlayers\": 1"))
+        }
+        assertThrows(TableReadException::class.java) {
+            GeminiProtocol.parseTable(good.replace("\"numPlayers\": 6", "\"numPlayers\": 6.5"))
+        }
     }
 
     @Test
-    fun rejectsNullOpponentCount() {
-        assertThrows(TableReadException::class.java) {
-            GeminiProtocol.parseTable(good.replace("\"numPlayers\": 6", "\"numPlayers\": null"))
-        }
+    fun handFailureIsTaggedAsHandStage() {
+        val e = assertThrows(TableReadException::class.java) { GeminiProtocol.parseTable("{}") }
+        assertEquals(ParseStage.HAND, e.stage)
+        assertTrue(e.detail.isNotBlank())
     }
 
     @Test
@@ -184,6 +336,18 @@ class GeminiProtocolTest {
         val e = assertThrows(TableReadException::class.java) { GeminiProtocol.parseTable("{}") }
         assertEquals("Couldn't read table \u2014 retry", e.message)
         assertNotNull(TABLE_UNREADABLE)
+    }
+
+    // ------------------------------------------------- end-to-end through the engine
+
+    @Test
+    fun aParsedHandRunsThroughTheEngine() {
+        val hand = GeminiProtocol.parseTable(good)
+        val eq = Poker.equityOf(hand, iterations = 2_000)
+        assertTrue(eq.equity in 0.0..1.0)
+        assertEquals(2_000, eq.iterations)
+        // 4.5 pot, 1.5 to call -> 1.5 / 6.0 = 25%
+        assertEquals(0.25, eq.potOdds!!, 1e-9)
     }
 }
 
