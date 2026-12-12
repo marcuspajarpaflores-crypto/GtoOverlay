@@ -3,7 +3,8 @@
 sdk.dir=/path/to/your/Android/sdk
 # v1beta root; the client appends /models/<id>:generateContent
 LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta
-# Sent in the x-goog-api-key header, never as Authorization: Bearer
-LLM_API_KEY=AQ.Ab8RN6I6WSrLYVY0DIcMmLMQ8cF_rjH7sToVTmJuiaApAMiMOA
+# Sent as the `key` URL query parameter, never as Authorization: Bearer.
+# Paste your key here (this file is a template; local.properties is git-ignored).
+LLM_API_KEY=YOUR_GEMINI_API_KEY_HERE
 LLM_VISION_MODEL=gemini-3.5-flash-lite
 LLM_TEXT_MODEL=gemini-3.5-flash-lite

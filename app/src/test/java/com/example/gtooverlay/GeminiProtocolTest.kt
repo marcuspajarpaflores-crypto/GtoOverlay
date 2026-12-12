@@ -26,6 +26,32 @@ class GeminiProtocolTest {
     }
 
     @Test
+    fun endpointWithKeyAppendsTheKeyAsAQueryParameter() {
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent" +
+                "?key=test-key-123",
+            GeminiProtocol.endpointWithKey(
+                "https://generativelanguage.googleapis.com/v1beta",
+                "gemini-3.5-flash-lite",
+                "test-key-123"
+            )
+        )
+    }
+
+    @Test
+    fun endpointWithKeyTrimsAndEncodesTheKey() {
+        val url = GeminiProtocol.endpointWithKey("https://x/v1beta/", "m", "  a b&c/d  ")
+        assertEquals("https://x/v1beta/models/m:generateContent?key=a%20b%26c%2Fd", url)
+    }
+
+    @Test
+    fun endpointWithKeyNeverUsesAnAuthorizationHeader() {
+        val url = GeminiProtocol.endpointWithKey("https://x/v1beta", "m", "k")
+        assertTrue(url.contains("?key=k"))
+        assertTrue(!url.contains("Authorization"))
+    }
+
+    @Test
     fun readBodyCarriesScreenTextAndAsksForStrictJson() {
         val body = GeminiProtocol.readTableBody("Pot: 4.5 BB\nBoard: 7h 8c 2s")
         assertTrue(body.contains("\"responseMimeType\":\"application/json\""))

@@ -21,17 +21,21 @@ gradle assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-No `local.properties` is required: `LLM_API_KEY` defaults to the dev key inside
-`app/build.gradle.kts`. To use your own key, copy `local.properties.example` to
-`local.properties` and edit it (never commit that file).
+No `local.properties` is required to build, but the app needs a key at runtime: copy
+`local.properties.example` to `local.properties` and set `LLM_API_KEY` (never commit that
+file). Without a key the app shows `API error 401 — no API key configured`.
+
+> **Why the key is not in the repo:** GitHub push protection rejects a push containing a
+> real GCP API key, so `LLM_API_KEY` defaults to empty in `app/build.gradle.kts`. Supply it
+> through `local.properties` (or a CI secret) instead.
 
 ## Gemini API
 
-- **Endpoint:** `POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent`
-  with `Content-Type: application/json` (`GeminiProtocol.endpoint`).
-- **Auth:** the key is sent in the **`x-goog-api-key`** header. It is *not* sent as
-  `Authorization: Bearer ...` — that is a Google OAuth header, and an AI Studio key sent
-  that way is rejected with `401 API key not valid / ACCESS_TOKEN_TYPE_UNSUPPORTED`.
+- **Endpoint:** `POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=<key>`
+  with `Content-Type: application/json` (`GeminiProtocol.endpointWithKey`).
+- **Auth:** the key is sent as the **`key` URL query parameter**. It is *not* sent as
+  `Authorization: Bearer ...` — that is a Google OAuth header, and this key type is
+  rejected with `401 API key not valid / ACCESS_TOKEN_TYPE_UNSUPPORTED`.
 - **Reading:** the accessibility service's screen text goes into the `contents` payload
   with an instruction to answer with strict JSON only, in the shape
   `{"heroCards": "AsKd", "board": "7h8c2s", "pot": 4.5, "toCall": 1.5, "numPlayers": 6, "position": "BTN"}`.

@@ -66,6 +66,32 @@ object GeminiProtocol {
     fun endpoint(baseUrl: String, model: String): String =
         "${baseUrl.trimEnd('/')}/models/$model:generateContent"
 
+    /**
+     * The same target with the API key appended as the `key` query parameter.
+     *
+     * This is the auth method this key type requires: the key is a static query-param
+     * key, so it is passed as `?key=...` rather than in an Authorization header.
+     * The key is percent-encoded so a key containing reserved characters still forms
+     * a valid URL.
+     */
+    fun endpointWithKey(baseUrl: String, model: String, apiKey: String): String =
+        endpoint(baseUrl, model) + "?key=" + urlEncode(apiKey.trim())
+
+    /** RFC 3986 percent-encoding for a query-parameter value. */
+    private fun urlEncode(value: String): String = buildString {
+        for (b in value.toByteArray(Charsets.UTF_8)) {
+            val c = b.toInt() and 0xFF
+            val ch = c.toChar()
+            if (ch.isLetterOrDigit() && c < 0x80 || ch == '-' || ch == '_' || ch == '.' || ch == '~') {
+                append(ch)
+            } else {
+                append('%')
+                append("0123456789ABCDEF"[c shr 4])
+                append("0123456789ABCDEF"[c and 0x0F])
+            }
+        }
+    }
+
     /** The body for one generateContent call with a single text part. */
     fun generateContentBody(
         prompt: String,

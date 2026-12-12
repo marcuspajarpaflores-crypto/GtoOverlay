@@ -18,11 +18,12 @@ class ApiException(val code: Int, message: String) : Exception(message)
 /**
  * Transport for the two Gemini calls the app makes.
  *
- * Auth: the API key travels in the "x-goog-api-key" header. It must NOT be sent as
- * "Authorization: Bearer ..." — that is a Google OAuth header, and an AI Studio key
- * sent that way is rejected with 401 "API key not valid / ACCESS_TOKEN_TYPE_UNSUPPORTED".
+ * Auth: the API key travels as the `key` URL query parameter, built by
+ * [GeminiProtocol.endpointWithKey]. It must NOT be sent as "Authorization: Bearer ..."
+ * — that is a Google OAuth header, and this key type is rejected with 401
+ * "API key not valid / ACCESS_TOKEN_TYPE_UNSUPPORTED".
  *
- * Endpoint: POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent
+ * Endpoint: POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent?key=<key>
  * with Content-Type: application/json (built by [GeminiProtocol]).
  */
 object LlmClient {
@@ -96,8 +97,7 @@ object LlmClient {
         if (key.isEmpty()) throw ApiException(401, "API error 401 \u2014 no API key configured")
 
         val req = Request.Builder()
-            .url(GeminiProtocol.endpoint(BuildConfig.LLM_BASE_URL, model))
-            .addHeader("x-goog-api-key", key)
+            .url(GeminiProtocol.endpointWithKey(BuildConfig.LLM_BASE_URL, model, key))
             .addHeader("Content-Type", "application/json")
             .post(bodyJson.toRequestBody(JSON))
             .build()
