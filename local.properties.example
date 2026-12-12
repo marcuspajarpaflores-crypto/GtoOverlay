@@ -1,7 +1,9 @@
 # Copy to local.properties for local builds. NEVER commit local.properties.
 # sdk.dir is only needed for local Android Studio builds; CI sets ANDROID_HOME itself.
 sdk.dir=/path/to/your/Android/sdk
-LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
-LLM_API_KEY=AQ.Ab8RN6KKVN4DyEIUN9gSFdTbXeBZHEoUk67k7pVljrvcgBl-hg
+# v1beta root; the client appends /models/<id>:generateContent
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta
+# Sent in the x-goog-api-key header, never as Authorization: Bearer
+LLM_API_KEY=AQ.Ab8RN6I6WSrLYVY0DIcMmLMQ8cF_rjH7sToVTmJuiaApAMiMOA
 LLM_VISION_MODEL=gemini-3.5-flash-lite
 LLM_TEXT_MODEL=gemini-3.5-flash-lite

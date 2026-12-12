@@ -144,7 +144,8 @@ object Poker {
         val hero = hand.hero_cards.map(::parseCard)
         val board = hand.board.map(::parseCard)
         val base = equity(hero, board, hand.num_opponents, iterations)
-        val odds = if (hand.to_call_bb > 0 && hand.pot_bb > 0)
+        // Pot odds = toCall / (pot + toCall) whenever a call costs chips; a free check has none.
+        val odds = if (hand.to_call_bb > 0)
             hand.to_call_bb / (hand.pot_bb + hand.to_call_bb) else null
         return base.copy(potOdds = odds)
     }

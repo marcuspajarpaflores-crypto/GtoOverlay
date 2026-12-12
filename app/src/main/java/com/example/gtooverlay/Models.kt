@@ -1,8 +1,9 @@
 package com.example.gtooverlay
 
-import kotlinx.serialization.Serializable
-
-@Serializable
+/**
+ * One validated table reading. Filled only by [GeminiProtocol.parseTable], so every
+ * instance handed to [Poker.equityOf] has already passed the strict field checks.
+ */
 data class HandState(
     val hero_cards: List<String> = emptyList(),
     val board: List<String> = emptyList(),

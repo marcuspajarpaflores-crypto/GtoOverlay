@@ -46,7 +46,11 @@ fun CoachOverlay(vm: CoachViewModel, onCaptureClick: () -> Unit) {
                     Spacer(Modifier.width(10.dp))
                     Text(s.step, color = Color(0xFFB8C4BD), fontSize = 13.sp)
                 }
-                is UiState.Error -> Text(s.message, color = Color(0xFFFF8A80), fontSize = 13.sp)
+                is UiState.Error -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.message, color = Color(0xFFFF8A80), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = onCaptureClick) { Text("Retry") }
+                }
                 is UiState.Result -> ResultBody(s, onRecompute = vm::recompute, onExplain = vm::explain)
             }
         }
@@ -86,13 +90,17 @@ private fun ResultBody(
             ),
             color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
         )
-        r.equity.potOdds?.let {
-            Text("Pot odds %.1f%%".format(it * 100), color = Color(0xFF9AA8A0), fontSize = 12.sp)
+        // Pot odds only matter when there is something to call; a free check shows equity alone.
+        if (r.hand.to_call_bb > 0) {
+            r.equity.potOdds?.let {
+                Text(
+                    "Pot odds %.1f%%  \u00b7  to call %.2f bb".format(it * 100, r.hand.to_call_bb),
+                    color = Color(0xFF9AA8A0), fontSize = 12.sp
+                )
+            }
         }
         Text(
-            "${r.equity.iterations} sims \u00b7 ${r.equity.elapsedMs} ms \u00b7 confidence %.0f%%".format(
-                r.hand.confidence * 100
-            ),
+            "${r.equity.iterations} sims \u00b7 ${r.equity.elapsedMs} ms \u00b7 pot ${r.hand.pot_bb} bb",
             color = Color(0xFF9AA8A0), fontSize = 11.sp
         )
 

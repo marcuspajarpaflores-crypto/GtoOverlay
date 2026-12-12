@@ -24,9 +24,13 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        buildConfigField("String", "LLM_BASE_URL",     "\"${cfg("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")}\"")
-        buildConfigField("String", "LLM_API_KEY",      "\"${cfg("LLM_API_KEY", "AQ.Ab8RN6KKVN4DyEIUN9gSFdTbXeBZHEoUk67k7pVljrvcgBl-hg")}\"")
-        // Model IDs verified against https://ai.google.dev/gemini-api/docs/models
+        // v1beta root; LlmClient appends /models/<id>:generateContent.
+        buildConfigField("String", "LLM_BASE_URL",     "\"${cfg("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")}\"")
+        // Dev build: the key is deliberately hardcoded and sent in the x-goog-api-key
+        // header. Never sent as Authorization: Bearer (that yields 401
+        // ACCESS_TOKEN_TYPE_UNSUPPORTED for AI Studio keys).
+        buildConfigField("String", "LLM_API_KEY",      "\"${cfg("LLM_API_KEY", "AQ.Ab8RN6I6WSrLYVY0DIcMmLMQ8cF_rjH7sToVTmJuiaApAMiMOA")}\"")
+        // Model ID verified against https://ai.google.dev/gemini-api/docs/models
         // (Gemini 3.5 Flash-Lite, official API id "gemini-3.5-flash-lite", no version suffix).
         buildConfigField("String", "LLM_VISION_MODEL", "\"${cfg("LLM_VISION_MODEL", "gemini-3.5-flash-lite")}\"")
         buildConfigField("String", "LLM_TEXT_MODEL",   "\"${cfg("LLM_TEXT_MODEL", "gemini-3.5-flash-lite")}\"")
@@ -63,4 +67,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

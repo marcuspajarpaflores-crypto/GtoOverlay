@@ -1,7 +1,7 @@
 # GtoOverlay
 
-Android app that reads a poker table screenshot, transcribes the visible cards with a
-vision LLM, runs a Monte Carlo equity simulation, and shows the equity / pot-odds math.
+Android app that reads a poker table's on-screen text, transcribes the visible cards with
+a vision LLM, runs a Monte Carlo equity simulation, and shows the equity / pot-odds math.
 
 It is a calculator, not a coach with a chart: it computes nothing but Monte Carlo equity
 from the visible board, and the LLM is only used to transcribe cards and phrase the maths
@@ -10,19 +10,35 @@ from the visible board, and the LLM is only used to transcribe cards and phrase 
 ## Build
 
 CI (`.github/workflows/build.yml`) builds on every push to `main` with Gradle 8.9 and
-JDK 17, and uploads `app-debug-apk`.
+JDK 17, runs the JVM unit tests, and uploads `app-debug-apk`.
 
 Locally:
 
 ```bash
 # needs Gradle 8.9 on PATH (or use Android Studio's bundled Gradle)
+gradle testDebugUnitTest
 gradle assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-No `local.properties` is required: `LLM_API_KEY` defaults to the placeholder key inside
+No `local.properties` is required: `LLM_API_KEY` defaults to the dev key inside
 `app/build.gradle.kts`. To use your own key, copy `local.properties.example` to
 `local.properties` and edit it (never commit that file).
+
+## Gemini API
+
+- **Endpoint:** `POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent`
+  with `Content-Type: application/json` (`GeminiProtocol.endpoint`).
+- **Auth:** the key is sent in the **`x-goog-api-key`** header. It is *not* sent as
+  `Authorization: Bearer ...` — that is a Google OAuth header, and an AI Studio key sent
+  that way is rejected with `401 API key not valid / ACCESS_TOKEN_TYPE_UNSUPPORTED`.
+- **Reading:** the accessibility service's screen text goes into the `contents` payload
+  with an instruction to answer with strict JSON only, in the shape
+  `{"heroCards": "AsKd", "board": "7h8c2s", "pot": 4.5, "toCall": 1.5, "numPlayers": 6, "position": "BTN"}`.
+- **Validation:** `GeminiProtocol.parseTable` reads `candidates[0].content.parts[0].text`,
+  strips markdown fences, and rejects the answer unless every field is present and
+  well-formed. Only a validated state reaches `Poker.equityOf`; otherwise the overlay
+  shows `Couldn't read table — retry` and no equity is computed.
 
 ## Model
 
@@ -61,7 +77,7 @@ re-reads their state on `ON_RESUME`, so the labels flip to `ON` when you come ba
 ## First run
 
 1. Set `LlmClient.mock = true` before the parse call to verify UI + Monte Carlo offline.
-2. Remove it, rebuild, tap **Capture & compute** on a table screenshot.
+2. Remove it, rebuild, enable screen reading, then tap **Capture & compute** on a table.
 3. Check the parsed cards in the Hero/Board fields; edit and tap **Recompute** if wrong
    (no API call needed).
 4. Tap **Enable overlay** once to grant the permission, then again to show the panel.
@@ -79,8 +95,12 @@ are responsible for whether the platform you use it on allows screen-reading too
 - `CaptureService` — foreground service that must exist before `getMediaProjection()` on Android 14+.
 - `ScreenReaderService` — accessibility service; `latestScreenText()` exposes the last read text.
 - `OverlayService` — draggable `TYPE_APPLICATION_OVERLAY` panel; `show` / `update` / `hide`.
-- `LlmClient.parseHand` — JPEG at `detail: "high"` with a strict JSON schema; caches identical screenshots.
-- `Poker.equityOf` — 12k-iteration Monte Carlo.
+- `LlmClient.parseTable` — sends the accessibility screen text to `generateContent` and
+  returns a validated `HandState`; caches identical screen text.
+- `GeminiProtocol` — request body, `candidates[0].content.parts[0].text` extraction,
+  fence stripping and the strict field/card/range validation gate.
+- `Poker.equityOf` — 12k-iteration Monte Carlo; pot odds = `toCall / (pot + toCall)`
+  when `toCall > 0`, otherwise equity only.
 - `Heuristic.advise` — instant offline recommendation from equity vs pot odds.
 - `LlmClient.analyze` — optional Explain button only.
 - `CoachViewModel` — capture → parse → sim → heuristic; `explain()`, `recompute()`, `pushToOverlay()`.
