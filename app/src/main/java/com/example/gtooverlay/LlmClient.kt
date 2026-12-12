@@ -27,6 +27,8 @@ class ApiException(val code: Int, message: String) : Exception(message)
  * with Content-Type: application/json (built by [GeminiProtocol]).
  */
 object LlmClient {
+    private const val GEMINI_API_KEY = "AQ.Ab8RN6JwT-A85_E8Qmf_35x4mJL8droLFccAtHywaWcpd9yd2A"
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -93,7 +95,7 @@ object LlmClient {
 
     /** One generateContent round trip; throws only exceptions whose message is user-facing. */
     private fun post(model: String, bodyJson: String): String {
-        val key = BuildConfig.LLM_API_KEY.trim()
+        val key = GEMINI_API_KEY
         if (key.isEmpty()) throw ApiException(401, "API error 401 \u2014 no API key configured")
 
         val req = Request.Builder()
