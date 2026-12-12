@@ -26,11 +26,8 @@ android {
 
         // v1beta root; LlmClient appends /models/<id>:generateContent.
         buildConfigField("String", "LLM_BASE_URL",     "\"${cfg("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")}\"")
-        // Dev build: the key is read from local.properties (LLM_API_KEY) and sent as the
-        // `key` URL query parameter (see LlmClient.post). It is deliberately NOT committed:
-        // GitHub push protection rejects the repo when a real GCP key is in the tree.
-        // Copy local.properties.example to local.properties and paste your key there.
-        buildConfigField("String", "LLM_API_KEY",      "\"${cfg("LLM_API_KEY", "")}\"")
+        // No API key is compiled in. The user enters their own in Settings; it is
+        // stored in SharedPreferences (gemini_prefs / api_key) and read per request.
         // Model ID verified against https://ai.google.dev/gemini-api/docs/models
         // (Gemini 3.5 Flash-Lite, official API id "gemini-3.5-flash-lite", no version suffix).
         buildConfigField("String", "LLM_VISION_MODEL", "\"${cfg("LLM_VISION_MODEL", "gemini-3.5-flash-lite")}\"")

@@ -1,5 +1,6 @@
 package com.example.gtooverlay
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -16,6 +17,32 @@ class RateLimitedException(message: String) : Exception(message)
 class ApiException(val code: Int, message: String) : Exception(message)
 
 /**
+ * The user's Gemini API key, persisted in SharedPreferences.
+ *
+ * File `gemini_prefs`, key `api_key`. Plain text on purpose: this is a
+ * user-supplied, revocable key, not a secret the app is responsible for
+ * protecting. Persistence across restarts is SharedPreferences' own behaviour.
+ */
+object ApiKeyStore {
+    private const val PREFS = "gemini_prefs"
+    private const val KEY = "api_key"
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** The stored key, or "" when none has been entered. */
+    fun read(ctx: Context): String = prefs(ctx).getString(KEY, "").orEmpty()
+
+    /** Stores [value] trimmed; an empty value means "no key". */
+    fun save(ctx: Context, value: String) {
+        prefs(ctx).edit().putString(KEY, value.trim()).apply()
+    }
+
+    fun clear(ctx: Context) {
+        prefs(ctx).edit().remove(KEY).apply()
+    }
+}
+
+/**
  * Transport for the two Gemini calls the app makes.
  *
  * Auth: the API key travels as the `key` URL query parameter, built by
@@ -23,11 +50,16 @@ class ApiException(val code: Int, message: String) : Exception(message)
  * — that is a Google OAuth header, and this key type is rejected with 401
  * "API key not valid / ACCESS_TOKEN_TYPE_UNSUPPORTED".
  *
+ * The key is NOT compiled into the app. It is read from [ApiKeyStore] on every
+ * request, so a key entered in Settings takes effect immediately and survives
+ * restarts. [init] must be called once (MainActivity.onCreate) before any call.
+ *
  * Endpoint: POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent?key=<key>
  * with Content-Type: application/json (built by [GeminiProtocol]).
  */
 object LlmClient {
-    private const val GEMINI_API_KEY = "AQ.Ab8RN6JwT-A85_E8Qmf_35x4mJL8droLFccAtHywaWcpd9yd2A"
+    /** Shown whenever no usable key is available. */
+    const val NO_KEY_MESSAGE = "API error 401 \u2014 no API key configured. Enter one in Settings."
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -35,8 +67,17 @@ object LlmClient {
         .build()
     private val JSON = "application/json".toMediaType()
 
+    /** Application context, captured by [init]. Null until then. */
+    @Volatile
+    private var appContext: Context? = null
+
     /** Set true to develop offline with zero API calls. */
     var mock: Boolean = false
+
+    /** Call once from the app's entry point. Safe to call more than once. */
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
 
     private val parseCache = object : LinkedHashMap<String, HandState>(8, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, HandState>) = size > 8
@@ -95,8 +136,11 @@ object LlmClient {
 
     /** One generateContent round trip; throws only exceptions whose message is user-facing. */
     private fun post(model: String, bodyJson: String): String {
-        val key = GEMINI_API_KEY
-        if (key.isEmpty()) throw ApiException(401, "API error 401 \u2014 no API key configured")
+        // Read on every request: a key saved in Settings is used immediately, and
+        // SharedPreferences is the single source of truth (no in-memory copy).
+        val ctx = appContext
+        val key = if (ctx == null) "" else ApiKeyStore.read(ctx).trim()
+        if (key.isEmpty()) throw ApiException(401, NO_KEY_MESSAGE)
 
         val req = Request.Builder()
             .url(GeminiProtocol.endpointWithKey(BuildConfig.LLM_BASE_URL, model, key))

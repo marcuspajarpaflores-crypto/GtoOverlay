@@ -21,13 +21,14 @@ gradle assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-No `local.properties` is required to build, but the app needs a key at runtime: copy
-`local.properties.example` to `local.properties` and set `LLM_API_KEY` (never commit that
-file). Without a key the app shows `API error 401 — no API key configured`.
+No `local.properties` is required to build. The app ships with **no API key**: open the
+app, tap **API key** (top-right), paste your own Gemini key and tap **Save**. It is stored
+in `SharedPreferences` (`gemini_prefs` / `api_key`) and survives restarts. Without a key,
+capture and explain fail with `API error 401 — no API key configured. Enter one in Settings.`
+The Monte Carlo math runs on-device and needs no key.
 
-> **Why the key is not in the repo:** GitHub push protection rejects a push containing a
-> real GCP API key, so `LLM_API_KEY` defaults to empty in `app/build.gradle.kts`. Supply it
-> through `local.properties` (or a CI secret) instead.
+> **Why no key is in the repo:** the key is user-supplied at runtime, so nothing secret is
+> ever committed and GitHub push protection has nothing to reject.
 
 ## Gemini API
 
@@ -36,6 +37,10 @@ file). Without a key the app shows `API error 401 — no API key configured`.
 - **Auth:** the key is sent as the **`key` URL query parameter**. It is *not* sent as
   `Authorization: Bearer ...` — that is a Google OAuth header, and this key type is
   rejected with `401 API key not valid / ACCESS_TOKEN_TYPE_UNSUPPORTED`.
+- **Key source:** `ApiKeyStore` reads `SharedPreferences` (`gemini_prefs` / `api_key`) on
+  every request. `LlmClient.init(context)` is called from `MainActivity.onCreate`; if it
+  was never called, the lookup yields no key and the 401 message above is thrown rather
+  than crashing.
 - **Reading:** the accessibility service's screen text goes into the `contents` payload
   with an instruction to answer with strict JSON only, in the shape
   `{"heroCards": "AsKd", "board": "7h8c2s", "pot": 4.5, "toCall": 1.5, "numPlayers": 6, "position": "BTN"}`.

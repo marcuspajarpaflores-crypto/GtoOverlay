@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -33,6 +34,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        // LlmClient is an object and needs a Context to reach SharedPreferences.
+        LlmClient.init(this)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 App()
@@ -46,6 +49,11 @@ private fun App(vm: CoachViewModel = viewModel()) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val mpm = ctx.getSystemService(MediaProjectionManager::class.java)!!
+
+    // Simple two-screen switch: the main screen and the API-key settings screen.
+    // Settings is drawn on top rather than replacing the tree, so the main screen's
+    // state (permission flags, coach result) survives a trip into Settings and back.
+    var showSettings by remember { mutableStateOf(false) }
 
     // Re-read permission state whenever we come back from a system settings screen.
     var accessibilityOn by remember { mutableStateOf(ScreenReaderService.isEnabled()) }
@@ -139,8 +147,24 @@ private fun App(vm: CoachViewModel = viewModel()) {
             }
         }
 
+        // Settings entry, top-right so it never collides with the coach card.
+        OutlinedButton(
+            onClick = { showSettings = true },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(16.dp)
+                .heightIn(min = 48.dp),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Text("API key", color = Color(0xFFDDE7E1), fontSize = 13.sp)
+        }
+
         Box(Modifier.align(Alignment.BottomCenter)) {
             CoachOverlay(vm, onCaptureClick = requestCapture)
+        }
+
+        if (showSettings) {
+            SettingsScreen(onBack = { showSettings = false })
         }
     }
 }
