@@ -28,17 +28,23 @@ private val FieldBorder = Color(0xFF2A3A32)
 private val Warn = Color(0xFFFFD180)
 
 /**
- * Where the user enters their own Gemini API key.
+ * Settings: the Gemini API key and the capture source.
  *
- * The key lives in SharedPreferences ([ApiKeyStore]) and is read on every request,
- * so saving here takes effect immediately and survives a restart. Nothing is kept
- * in memory as the source of truth.
+ * Both are persisted in SharedPreferences and read on every use, so a change here
+ * takes effect immediately and survives a restart.
+ *
+ * @param onSourceChanged called after the capture source is saved, so the main
+ *   screen can start or stop the camera service without a restart.
  */
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(
+    onBack: () -> Unit,
+    onSourceChanged: (CaptureSource) -> Unit = {}
+) {
     val ctx = LocalContext.current
     var stored by remember { mutableStateOf(ApiKeyStore.read(ctx)) }
     var draft by remember { mutableStateOf(ApiKeyStore.read(ctx)) }
+    var source by remember { mutableStateOf(CaptureSettings.source(ctx)) }
 
     Box(
         Modifier.fillMaxSize().background(
@@ -65,6 +71,60 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(22.dp))
 
+            // ---------------------------------------------------- capture source
+            Text("Capture source", color = Body, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Screen capture reads the table on this phone. The back camera reads a " +
+                    "table shown on another device \u2014 point the rear lens at it.",
+                color = Muted, fontSize = 12.sp, lineHeight = 17.sp
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(FieldBg, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Use back camera", color = Body, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        if (source == CaptureSource.BACK_CAMERA) "On \u00b7 rear lens"
+                        else "Off \u00b7 screen capture",
+                        color = if (source == CaptureSource.BACK_CAMERA) Accent else Muted,
+                        fontSize = 12.sp
+                    )
+                }
+                Switch(
+                    checked = source == CaptureSource.BACK_CAMERA,
+                    onCheckedChange = { on ->
+                        val next = if (on) CaptureSource.BACK_CAMERA else CaptureSource.SCREEN
+                        CaptureSettings.setSource(ctx, next)
+                        source = next
+                        onSourceChanged(next)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF06110D),
+                        checkedTrackColor = Accent,
+                        uncheckedThumbColor = Muted,
+                        uncheckedTrackColor = FieldBorder
+                    )
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "The camera needs permission the first time. If it is denied, or the phone " +
+                    "has no rear camera, capture falls back to the screen and says so.",
+                color = Color(0xFF7E8C85), fontSize = 11.sp, lineHeight = 16.sp
+            )
+
+            Spacer(Modifier.height(26.dp))
+
+            // ------------------------------------------------------- API key
             Text("Gemini API key", color = Body, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(

@@ -1,7 +1,9 @@
 package com.example.gtooverlay
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -33,51 +35,15 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
-    /**
-     * Set when the overlay's GO button had to relaunch the activity.
-     *
-     * Compose state, not a plain Boolean, so a relaunch that arrives through
-     * [onNewIntent] while the screen is already composed is still observed.
-     */
-    private val pendingAnalyze = mutableStateOf(false)
-
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         // LlmClient is an object and needs a Context to reach SharedPreferences.
         LlmClient.init(this)
-        pendingAnalyze.value = intent?.getBooleanExtra(EXTRA_ANALYZE, false) == true
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 App()
             }
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        pendingAnalyze.value = intent.getBooleanExtra(EXTRA_ANALYZE, false)
-    }
-
-    /**
-     * The pending-analyze flag, for the composable that reacts to it.
-     *
-     * This is a method rather than a public field because the reader is [App], a
-     * top-level function in this file — and in Kotlin a `private` member of a class
-     * is class-private, NOT file-private, so a top-level function cannot touch it.
-     * Exposing this one accessor keeps the flag itself private.
-     */
-    fun pendingAnalyzeState(): State<Boolean> = pendingAnalyze
-
-    /** Reads and clears the flag in one step, so a relaunch is handled exactly once. */
-    fun consumePendingAnalyze(): Boolean {
-        val pending = pendingAnalyze.value
-        pendingAnalyze.value = false
-        return pending
-    }
-
-    companion object {
-        const val EXTRA_ANALYZE = "analyze"
     }
 }
 
@@ -87,7 +53,7 @@ private fun App(vm: CoachViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     val mpm = ctx.getSystemService(MediaProjectionManager::class.java)!!
 
-    // Simple two-screen switch: the main screen and the API-key settings screen.
+    // Simple two-screen switch: the main screen and the settings screen.
     // Settings is drawn on top rather than replacing the tree, so the main screen's
     // state (permission flags, coach result) survives a trip into Settings and back.
     var showSettings by remember { mutableStateOf(false) }
@@ -95,29 +61,22 @@ private fun App(vm: CoachViewModel = viewModel()) {
     // Re-read permission state whenever we come back from a system settings screen.
     var accessibilityOn by remember { mutableStateOf(ScreenReaderService.isEnabled()) }
     var overlayOn by remember { mutableStateOf(OverlayService.canDrawOverlays(ctx)) }
+    var captureSource by remember { mutableStateOf(CaptureSettings.source(ctx)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 accessibilityOn = ScreenReaderService.isEnabled()
                 overlayOn = OverlayService.canDrawOverlays(ctx)
+                captureSource = CaptureSettings.source(ctx)
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    // The overlay's GO button calls straight into the ViewModel. Registered for as
-    // long as this screen is composed; cleared on dispose so a dead ViewModel is
-    // never invoked.
-    DisposableEffect(vm) {
-        OverlayService.onAnalyze = { vm.captureAndAnalyze() }
-        onDispose { OverlayService.onAnalyze = null }
-    }
-
     // MediaProjection consent. On grant we start the foreground service that owns
-    // the projection, then run the capture the user asked for. Nothing is captured
-    // unless a tap got us here.
+    // the projection; the service then runs the capture that was waiting on it.
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
@@ -127,35 +86,64 @@ private fun App(vm: CoachViewModel = viewModel()) {
                 .putExtra(CaptureService.EXTRA_CODE, res.resultCode)
                 .putExtra(CaptureService.EXTRA_DATA, data)
             ContextCompat.startForegroundService(ctx, i)
-            scope.launch {
-                // The service needs a moment to create the projection before grab().
-                delay(500)
-                vm.captureAndAnalyze()
-            }
         } else {
             // Declined: say so on the overlay rather than failing silently.
             OverlayService.setStatus("Screen capture permission denied")
         }
     }
 
-    /**
-     * The one entry point for a capture from the in-app panel. If the projection
-     * session is not active yet, ask for it once and continue after the grant.
-     */
-    val requestCapture: () -> Unit = {
-        if (ScreenCapture.isReady()) vm.captureAndAnalyze()
-        else launcher.launch(mpm.createScreenCaptureIntent())
+    // Camera permission for the back-camera source. On grant the camera service
+    // starts; on refusal the user is told and the toggle is turned back off.
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            CameraService.start(ctx, CameraService.LENS_BACK)
+        } else {
+            CaptureSettings.setSource(ctx, CaptureSource.SCREEN)
+            captureSource = CaptureSource.SCREEN
+            OverlayService.setStatus("Camera permission denied \u2014 using screen capture")
+        }
     }
 
-    // A GO tap that had to relaunch the activity lands here. Keyed on the flag so a
-    // relaunch delivered through onNewIntent is picked up too, not only the first one.
-    val activity = ctx as? MainActivity
-    // Reading .value here subscribes this composable to the flag, so a relaunch that
-    // arrives through onNewIntent re-runs the effect below.
-    val pendingAnalyze = activity?.pendingAnalyzeState()?.value == true
-    LaunchedEffect(pendingAnalyze) {
-        if (pendingAnalyze && activity?.consumePendingAnalyze() == true) {
-            requestCapture()
+    /**
+     * The one entry point for a capture from the in-app panel.
+     *
+     * Screen capture with no live session asks for consent once; the camera source
+     * asks for CAMERA permission if it is missing. Everything else runs directly.
+     */
+    val requestCapture: () -> Unit = {
+        when (captureSource) {
+            CaptureSource.BACK_CAMERA -> {
+                val granted = ContextCompat.checkSelfPermission(
+                    ctx, Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    cameraLauncher.launch(Manifest.permission.CAMERA)
+                } else {
+                    if (!CameraCapture.isRunning) CameraService.start(ctx, CameraService.LENS_BACK)
+                    CoachEngine.requestCapture(ctx)
+                }
+            }
+            CaptureSource.SCREEN -> {
+                if (ScreenCapture.isReady()) {
+                    CoachEngine.requestCapture(ctx)
+                } else {
+                    launcher.launch(mpm.createScreenCaptureIntent())
+                }
+            }
+        }
+    }
+
+    // Keep the camera service in step with the setting while this screen is open.
+    LaunchedEffect(captureSource) {
+        if (captureSource == CaptureSource.BACK_CAMERA) {
+            val granted = ContextCompat.checkSelfPermission(
+                ctx, Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) CameraService.start(ctx, CameraService.LENS_BACK)
+        } else {
+            CameraService.stop(ctx)
         }
     }
 
@@ -213,6 +201,26 @@ private fun App(vm: CoachViewModel = viewModel()) {
                     fontSize = 12.sp
                 )
             }
+
+            Spacer(Modifier.height(8.dp))
+
+            // One-time setup for screen capture. After this the session lives in
+            // CaptureService and GO keeps working across app switches.
+            OutlinedButton(
+                onClick = {
+                    if (ScreenCapture.isReady()) {
+                        OverlayService.setStatus("Screen capture ready")
+                    } else {
+                        launcher.launch(mpm.createScreenCaptureIntent())
+                    }
+                }
+            ) {
+                Text(
+                    if (ScreenCapture.isReady()) "Screen capture: READY"
+                    else "Allow screen capture (once)",
+                    fontSize = 12.sp
+                )
+            }
         }
 
         // Settings entry, top-right so it never collides with the coach card.
@@ -224,7 +232,7 @@ private fun App(vm: CoachViewModel = viewModel()) {
                 .heightIn(min = 48.dp),
             shape = RoundedCornerShape(12.dp)
         ) {
-            Text("API key", color = Color(0xFFDDE7E1), fontSize = 13.sp)
+            Text("Settings", color = Color(0xFFDDE7E1), fontSize = 13.sp)
         }
 
         Box(Modifier.align(Alignment.BottomCenter)) {
@@ -232,7 +240,10 @@ private fun App(vm: CoachViewModel = viewModel()) {
         }
 
         if (showSettings) {
-            SettingsScreen(onBack = { showSettings = false })
+            SettingsScreen(
+                onBack = { showSettings = false },
+                onSourceChanged = { captureSource = it }
+            )
         }
     }
 }

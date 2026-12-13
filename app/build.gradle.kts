@@ -66,5 +66,12 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // Back-camera capture source. CameraX 1.4.1 is the last line that supports
+    // minSdk 26 without extra desugaring.
+    val camerax = "1.4.1"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+
     testImplementation("junit:junit:4.13.2")
 }

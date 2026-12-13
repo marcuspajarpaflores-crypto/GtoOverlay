@@ -4,8 +4,15 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- Back-camera capture source. Optional: the app works without it. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -22,10 +29,28 @@
             </intent-filter>
         </activity>
 
+        <!-- Transparent, no-UI activity that raises the screen-capture consent
+             dialog. Lets the overlay's GO button ask for consent without pulling
+             the user out of the poker game.
+             NOTE: no android:noHistory here — launching the system dialog counts as
+             navigating away, and noHistory would destroy this activity before
+             onActivityResult could deliver the consent token. -->
+        <activity
+            android:name=".ConsentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Transparent" />
+
         <service
             android:name=".CaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <!-- Owns the camera when "Use back camera" is on, so it survives an app switch. -->
+        <service
+            android:name=".CameraService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
 
         <!-- Screen reading: standard accessibility service, enabled by the user in
              system settings. BIND_ACCESSIBILITY_SERVICE is enforced by the system. -->

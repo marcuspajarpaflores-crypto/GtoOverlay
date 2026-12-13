@@ -64,9 +64,88 @@ read through `BuildConfig`, so overriding it in `local.properties` is enough.
 | `SYSTEM_ALERT_WINDOW` | floating draw-over-apps panel | `Settings.ACTION_MANAGE_OVERLAY_PERMISSION` with the app's package URI |
 | `BIND_ACCESSIBILITY_SERVICE` | read on-screen text | `Settings.ACTION_ACCESSIBILITY_SETTINGS` |
 | `FOREGROUND_SERVICE_MEDIA_PROJECTION` | one-frame screenshot | system capture consent dialog |
+| `CAMERA` | optional back-camera capture source | runtime permission dialog |
 
-Both settings screens are reachable from the two buttons on the main screen; the app
+Both settings screens are reachable from the buttons on the main screen; the app
 re-reads their state on `ON_RESUME`, so the labels flip to `ON` when you come back.
+
+## Capture sources
+
+Two sources feed the same pipeline; nothing downstream knows which one produced a frame.
+
+- **Screen capture** (default). Consent is asked **once**. The projection lives in
+  `CaptureService`, not in `MainActivity`, so it survives the user switching to the poker
+  game — which is the normal case, because GO is tapped from inside the game.
+  `ScreenCapture` creates its `VirtualDisplay` **once** and reuses it: Android 14 allows
+  only one `createVirtualDisplay` per projection, and the old per-grab display is what
+  made every capture after the first fail.
+- **Back camera** (Settings → *Use back camera*). `CameraService` binds CameraX to its own
+  lifecycle, so the camera keeps running across an app switch. Frames are converted to a
+  `Bitmap` and handed to the same Gemini vision call. If permission is denied or there is
+  no rear lens, the app says so and falls back to screen capture.
+
+`ScreenCapture.State` distinguishes **never granted** from **granted but ended**, so the
+overlay can say which happened instead of always asking for permission again. Re-granting
+is the exception path: `ConsentActivity` is a transparent, no-UI activity that raises the
+system dialog without pulling the user out of their game.
+
+## Suit identification is by COLOR
+
+This game does **not** use standard deck coloring. The mapping is specific to its palette:
+
+| Color | Suit | Letter |
+|---|---|---|
+| RED | hearts | `h` |
+| BLACK | spades | `s` |
+| GREEN | clubs | `c` |
+| BLUE | diamonds | `d` |
+
+The Gemini prompt (`GeminiProtocol.SUIT_COLOR_RULES`) states this mapping, tells the model
+to identify suits by color alone and to ignore shape/silhouette entirely, and asks it to
+restate the mapping in its output. `GeminiProtocol.scanCards` also accepts the color words
+themselves, so an answer of `"Ace red"` parses to `Ah`. There is no shape-matching code
+anywhere in the app. **If the game's palette changes, update `SUIT_COLOR_RULES` and the
+color-word block in `scanCards` together.**
+
+## First run
+
+1. Open the app and tap **Allow screen capture (once)**. The label becomes
+   `Screen capture: READY` and stays ready across app switches.
+2. Tap **Enable overlay** once to grant the permission, then again to show the panel.
+3. Switch to the poker game and tap the floating **GO**. It captures, reads, simulates and
+   updates the panel in place.
+4. Check the parsed cards in the Hero/Board fields; edit and tap **Recompute** if wrong
+   (no API call needed).
+
+## Notes on real-time assistance
+
+This app reads the screen live, which some games classify as real-time assistance and
+ban. It computes only Monte Carlo equity from the visible board — pure probability, no
+solver, no GTO range charts, no bet-frequency databases, no pre-solved trees — but you
+are responsible for whether the platform you use it on allows screen-reading tools.
+
+## Layout
+
+- `CoachEngine` — the capture → read → simulate pipeline, owned by the process. GO calls
+  this directly, so it works with no activity alive.
+- `CoachViewModel` — a thin view over `CoachEngine.state` for the in-app panel.
+- `ScreenCapture` — persistent MediaProjection session; one `VirtualDisplay`, reused.
+- `CaptureService` — foreground service that owns the projection (required before
+  `getMediaProjection()` on Android 14+).
+- `CameraCapture` / `CameraService` — CameraX back-camera source and its foreground service.
+- `CaptureSettings` — persisted capture-source preference.
+- `ConsentActivity` — transparent activity that raises the capture consent dialog.
+- `ScreenReaderService` — accessibility service; `latestScreenText()` exposes the last read text.
+- `OverlayService` — draggable `TYPE_APPLICATION_OVERLAY` panel; `show` / `update` / `hide`.
+- `LlmClient.parseTableFromImage` — sends the screenshot to `generateContent` and returns a
+  validated `HandState`.
+- `GeminiProtocol` — request body, `candidates[0].content.parts[0].text` extraction,
+  fence stripping and the strict field/card/range validation gate.
+- `Poker.equityOf` — 12k-iteration Monte Carlo; pot odds = `toCall / (pot + toCall)`
+  when `toCall > 0`, otherwise equity only.
+- `Heuristic.advise` — instant offline recommendation from equity vs pot odds.
+- `LlmClient.analyze` — optional Explain button only.
+- `Ui` — panel with editable Hero/Board fields, equity display, advice, Recompute + Explain.
 
 ## Screen reading and the overlay
 

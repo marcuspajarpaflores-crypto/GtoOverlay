@@ -19,9 +19,10 @@ import android.widget.TextView
  * Draw-over-apps overlay using the standard WindowManager + TYPE_APPLICATION_OVERLAY
  * window type (API 26+). The panel is draggable and its content is data-driven.
  *
- * The round GO button is the ONLY capture trigger in the app: tapping it calls
- * [onAnalyze], which MainActivity wires to `CoachViewModel.captureAndAnalyze()`.
- * Nothing in this service captures on a timer or on its own.
+ * The round GO button is the ONLY capture trigger in the app. It calls
+ * [CoachEngine.requestCapture] directly with the application context, so it works
+ * with no activity alive — which is the normal case, because the user taps it from
+ * inside the poker game.
  *
  * Requires android.permission.SYSTEM_ALERT_WINDOW, granted by the user through
  * Settings.ACTION_MANAGE_OVERLAY_PERMISSION (see [canDrawOverlays] / [requestIntent]).
@@ -83,15 +84,13 @@ class OverlayService : Service() {
         // so it consumes its own touches.
         goButton?.setOnClickListener {
             Log.d(LlmClient.TAG_ENGINE, "overlay GO tapped")
-            val handler = onAnalyze
-            if (handler != null) {
-                handler()
-            } else {
-                // The activity is gone; bring it back and let it run the capture.
-                val i = Intent(this, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .putExtra(MainActivity.EXTRA_ANALYZE, true)
-                runCatching { startActivity(i) }
+            // Runs in the process, not in an activity: this is what makes GO work
+            // while the user is inside the poker game.
+            CoachEngine.requestCapture(applicationContext) {
+                // Screen capture has no live session. This is the exception path:
+                // raise the system dialog from a transparent activity, so the user
+                // is not pulled out of the poker game.
+                ConsentActivity.launch(applicationContext)
             }
         }
 
@@ -158,6 +157,17 @@ class OverlayService : Service() {
         }
     }
 
+    /**
+     * Hides or shows the whole panel.
+     *
+     * The overlay is a system window, so MediaProjection captures it. It must be
+     * hidden for the instant a frame is grabbed, or the panel appears in its own
+     * screenshot and covers part of the table.
+     */
+    fun setPanelVisible(visible: Boolean) {
+        root?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+    }
+
     override fun onDestroy() {
         root?.let { v ->
             runCatching { wm?.removeView(v) }
@@ -176,11 +186,11 @@ class OverlayService : Service() {
         private var instance: OverlayService? = null
 
         /**
-         * Set by MainActivity to `CoachViewModel::captureAndAnalyze`. The GO button
-         * calls this; it is the only path from the overlay into a capture.
+         * Invoked by [CaptureService] once a projection session is live, so a GO
+         * tap that had to ask for consent can finish the capture it started.
          */
         @Volatile
-        var onAnalyze: (() -> Unit)? = null
+        var onCaptureReady: (() -> Unit)? = null
 
         /** True when the user has granted the draw-over-apps permission. */
         fun canDrawOverlays(context: Context): Boolean =
@@ -217,6 +227,11 @@ class OverlayService : Service() {
 
         fun setStatus(text: String) {
             instance?.setStatus(text)
+        }
+
+        /** Hide/show the panel around a screen grab. No-op when not showing. */
+        fun setPanelVisible(visible: Boolean) {
+            instance?.setPanelVisible(visible)
         }
 
         fun isShowing(): Boolean = instance != null

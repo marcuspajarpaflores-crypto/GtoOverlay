@@ -349,6 +349,62 @@ class GeminiProtocolTest {
         // 4.5 pot, 1.5 to call -> 1.5 / 6.0 = 25%
         assertEquals(0.25, eq.potOdds!!, 1e-9)
     }
+
+    // ------------------------------------------- suit-by-color mapping (this game)
+
+    /**
+     * This game's palette is NOT the standard deck coloring:
+     *   RED = hearts, BLACK = spades, GREEN = clubs, BLUE = diamonds.
+     * These tests pin that mapping so a future "fix" cannot quietly revert it to
+     * the usual red/black assumption.
+     */
+    @Test
+    fun colorWordsMapToThisGamesSuits() {
+        val hand = GeminiProtocol.parseTable(
+            """{"heroCards":"Ace red, King black","board":"Queen green, Jack blue, 2 red","pot":1,"toCall":0,"numPlayers":2,"position":"BTN"}"""
+        )
+        // red -> hearts, black -> spades, green -> clubs, blue -> diamonds
+        assertEquals(listOf("Ah", "Ks"), hand.hero_cards)
+        assertEquals(listOf("Qc", "Jd", "2h"), hand.board)
+    }
+
+    @Test
+    fun allFourColorsClassifyDistinctly() {
+        val hand = GeminiProtocol.parseTable(
+            """{"heroCards":"2 red, 3 black","board":"4 green, 5 blue, 6 red","pot":1,"toCall":0,"numPlayers":2,"position":"BTN"}"""
+        )
+        assertEquals(listOf("2h", "3s"), hand.hero_cards)
+        assertEquals(listOf("4c", "5d", "6h"), hand.board)
+    }
+
+    @Test
+    fun suitNamesStillMapToTheSameLetters() {
+        // The color mapping must agree with the suit-name mapping, not fight it.
+        val hand = GeminiProtocol.parseTable(
+            """{"heroCards":"Ace of hearts, King of spades","board":"Queen of clubs, Jack of diamonds, 2 of hearts","pot":1,"toCall":0,"numPlayers":2,"position":"BTN"}"""
+        )
+        assertEquals(listOf("Ah", "Ks"), hand.hero_cards)
+        assertEquals(listOf("Qc", "Jd", "2h"), hand.board)
+    }
+
+    @Test
+    fun promptStatesTheColorMappingAndForbidsShapeMatching() {
+        val body = GeminiProtocol.readTableBodyWithImage("B64", "")
+        // The exact mapping must be present, in both directions.
+        assertTrue(body.contains("RED"))
+        assertTrue(body.contains("BLACK"))
+        assertTrue(body.contains("GREEN"))
+        assertTrue(body.contains("BLUE"))
+        assertTrue(body.contains("hearts"))
+        assertTrue(body.contains("spades"))
+        assertTrue(body.contains("clubs"))
+        assertTrue(body.contains("diamonds"))
+        // Shape recognition must be explicitly ruled out.
+        assertTrue(body.contains("IGNORE the symbol's shape"))
+        // And the JSON schema must be unchanged.
+        assertTrue(body.contains("heroCards"))
+        assertTrue(body.contains("responseMimeType"))
+    }
 }
 
 /** Minimal JSON string quoting so the test fixtures stay readable. */

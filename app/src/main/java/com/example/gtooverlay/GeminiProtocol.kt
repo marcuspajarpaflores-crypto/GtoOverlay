@@ -62,14 +62,56 @@ object GeminiProtocol {
     /** The exact JSON shape the model must answer with (see the spec). */
     const val TABLE_SHAPE = """{"heroCards": "AsKd", "board": "7h8c2s", "pot": 4.5, "toCall": 1.5, "numPlayers": 6, "position": "BTN"}"""
 
+    /**
+     * Suit identification is by COLOR ONLY.
+     *
+     * This game does NOT use standard deck coloring. Its four suits are drawn in
+     * four distinct colors, and the mapping below is specific to this game's color
+     * scheme — it is not the usual "red = hearts/diamonds, black = spades/clubs".
+     * Any change to the game's palette must be mirrored here.
+     *
+     *   RED   -> hearts  (h)
+     *   BLACK -> spades  (s)
+     *   GREEN -> clubs   (c)
+     *   BLUE  -> diamonds (d)
+     *
+     * Shape/silhouette recognition is deliberately NOT used: it failed repeatedly
+     * on small, anti-aliased glyphs. Color is the only signal.
+     */
+    private val SUIT_COLOR_RULES = """
+        SUIT IDENTIFICATION — BY COLOR ONLY.
+
+        This game draws each suit in a distinct color. The mapping is NOT the
+        standard deck coloring, so do not assume red = hearts/diamonds and
+        black = spades/clubs. The exact mapping is:
+
+          RED   suit symbol -> hearts   -> output suit letter "h"
+          BLACK suit symbol -> spades   -> output suit letter "s"
+          GREEN suit symbol -> clubs    -> output suit letter "c"
+          BLUE  suit symbol -> diamonds -> output suit letter "d"
+
+        Identify every suit symbol by its COLOR ALONE. IGNORE the symbol's shape,
+        silhouette and outline completely — do not try to recognise a heart, spade,
+        club or diamond by its form. If a symbol is red it is hearts, if it is black
+        it is spades, if it is green it is clubs, if it is blue it is diamonds.
+
+        Restate the mapping in your answer by using the suit letter that matches the
+        color you saw: a red symbol must be reported as "h" (hearts), a black symbol
+        as "s" (spades), a green symbol as "c" (clubs), a blue symbol as "d"
+        (diamonds). Never report a suit whose color does not match the symbol you saw.
+    """.trimIndent()
+
     private val READ_PROMPT = """
         You read a poker table and report what is visible.
 
         Respond with STRICT JSON ONLY \u2014 no markdown fences, no commentary, no extra text \u2014 in exactly this shape:
         $TABLE_SHAPE
 
+        $SUIT_COLOR_RULES
+
         Rules:
         - Card format: rank (2-9,T,J,Q,K,A) + suit (s,h,d,c). Example: "As", "Td", "2c".
+        - The suit letter MUST come from the color mapping above, never from the symbol's shape.
         - "heroCards" is the hero's two hole cards, no separator.
         - "board" is the community cards, no separator. Empty string if pre-flop.
         - "pot" and "toCall" are amounts in big blinds; convert chip amounts to bb when a bb value is visible.
@@ -387,6 +429,15 @@ object GeminiProtocol {
             .replace("hearts", "h").replace("heart", "h")
             .replace("diamonds", "d").replace("diamond", "d")
             .replace("clubs", "c").replace("club", "c")
+
+        // Color words, in case the model answers with the color it saw instead of
+        // the suit name. This mapping is specific to THIS game's palette:
+        // red = hearts, black = spades, green = clubs, blue = diamonds.
+        // It is deliberately not the standard deck coloring.
+        s = s.replace("red", "h")
+            .replace("black", "s")
+            .replace("green", "c")
+            .replace("blue", "d")
 
         // Word ranks (longest first: "three" before "two", "ten" before "two").
         s = s.replace("ace", "a").replace("king", "k").replace("queen", "q")
